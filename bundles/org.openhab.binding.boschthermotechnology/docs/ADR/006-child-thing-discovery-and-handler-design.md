@@ -3,6 +3,12 @@
 ## Status
 
 > Proposed
+>
+> **Correction (2026-07-31, see `docs/OPEN-QUESTIONS.md`):** every `SystemType` reference below
+> (`HeatPump-With-Ventilation-*`, `Ventilation`, and the `water-softener` device-type string cited
+> in the discovery table) was attributed to `myapp-api-analysis.md`, but that file - re-read in
+> full - contains no `SystemType`, `WaterSoftener`, or `PointtConstants` mention. Treat these as
+> **unconfirmed**, not as a settled fact from the cited source. See the same correction on ADR-005.
 
 ## Context
 
@@ -45,7 +51,7 @@ available for a manual Inbox scan.
 | `zone-thermostat` | `GET resource/zones/list` returns N entries → one thing per entry | 0..n |
 | `energy-monitoring` | proposed whenever `heatpump` is proposed - no separate probe, since energy recordings require a heat source to exist | 0..1 |
 | `ac-unit` | probe `GET resource/airConditioning/standardFunctions`; 404/error = absent | 0..1 |
-| `water-softener` | probe a water-softener resource path - **TODO ($Dev): exact path not found in `myapp-api-analysis.md`; the app only confirms the device-type string `watersoftener` (`PointtConstants.POINT_DEVICE_TYPE_WATER_SOFTENER`), not its resource-tree prefix. Must be captured from a live gateway or further app analysis before this probe can be implemented.** | 0..1 |
+| `water-softener` | probe a water-softener resource path - **TODO ($Dev): no resource path, endpoint, or device-type string for a water softener was found anywhere in `myapp-api-analysis.md` on re-reading it (see the Status correction above) - not even the `watersoftener`/`PointtConstants.POINT_DEVICE_TYPE_WATER_SOFTENER` string previously cited here. This needs a live gateway with a water softener attached, or a fresh app analysis, before this probe can be implemented at all.** | 0..1 |
 
 All probes are plain `GET` calls through the already-generic `PointTApiClient.getResource(...)`;
 no new API surface is needed there beyond treating a 404 response as "resource absent" rather

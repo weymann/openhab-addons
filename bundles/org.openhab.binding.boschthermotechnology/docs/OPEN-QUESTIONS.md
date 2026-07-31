@@ -10,6 +10,17 @@ what TRACE-level evidence from a real gateway would close it.
 Update this file whenever a TODO above is resolved or a new one is added; do not let it drift out
 of sync with the inline TODOs it tracks.
 
+`myapp-api-analysis.md` and `buderus-reverse.md` (both at `C:\Projects\buderus-main\`, not inside
+this binding project) are the two reverse-engineering source documents cited throughout the code
+and ADRs. As of a full re-read on 2026-07-31: `myapp-api-analysis.md` catalogues ~232 read and 106
+write **endpoint paths** extracted from the decompiled MyBuderus app's Retrofit service interfaces
+- it confirms a given resource path _exists_, but does not describe the decompiled response-model
+classes, so it generally cannot answer the "what shape/enum does this value have" questions below.
+One partial exception is noted where it applies. It also contains no `SystemType`, `WaterSoftener`,
+or `PointtConstants` reference at all, despite ADR-005/ADR-006 citing exactly that as their source
+for the `water-softener`/`ac-unit` discovery signal - see the correction notes added to both ADRs
+and the water-softener entry below.
+
 ---
 
 ## Resolved
@@ -51,7 +62,7 @@ Everything below needs a `TRACE`-level log excerpt (`org.openhab.binding.boschth
 
 ### Ventilation (only if a ventilation/HRV unit is present)
 
-- **`ventilation-operation-mode`** (`GET resource/ventilation/zone1/operationMode`) - exact enumeration of allowed values unconfirmed. Source: `thing-types.xml` channel-type `ventilation-operation-mode`.
+- **`ventilation-operation-mode`** (`GET resource/ventilation/zone1/operationMode`) - exact enumeration of allowed values unconfirmed. Partial clue: `myapp-api-analysis.md` lists a distinct endpoint `ventilation/operationModes/manual/fanSetpoint`, which suggests `"manual"` is one valid mode value - not a confirmed full enum, just a hint worth checking against a live gateway. Source: `thing-types.xml` channel-type `ventilation-operation-mode`.
 
 ### Air conditioning / RAC (only if an AC unit is present)
 
@@ -60,4 +71,4 @@ Everything below needs a `TRACE`-level log excerpt (`org.openhab.binding.boschth
 
 ### Water softener (only if a water softener is present)
 
-- **Resource path entirely unknown.** `myapp-api-analysis.md` only confirms the `deviceType` string `watersoftener` (`PointtConstants.POINT_DEVICE_TYPE_WATER_SOFTENER`), not any resource-tree prefix under it. Unlike every other item in this document, this one cannot be narrowed down to "capture this one `GET`" - the path itself needs to be discovered first, most likely by inspecting the MyBuderus app's network traffic against a gateway that actually has a water softener attached. Until then, `ChildThingDiscoveryService` does not probe for `water-softener` at all (see ADR-006), so it is never proposed for discovery. Source: `ChildThingDiscoveryService.java` class Javadoc, ADR-006.
+- **Resource path entirely unknown - and the previously-cited source doesn't actually confirm anything.** ADR-005/ADR-006 attribute a `deviceType` string `watersoftener` (`PointtConstants.POINT_DEVICE_TYPE_WATER_SOFTENER`) to `myapp-api-analysis.md`, but re-reading that file in full on 2026-07-31 turned up no `SystemType`, `WaterSoftener`, or `PointtConstants` reference anywhere in it - see the correction notes on both ADRs. This is the least-evidenced item in this document: not even the device-type string is confirmed, let alone a resource-tree prefix. Unlike every other item here, this cannot be narrowed down to "capture this one `GET`" - it needs either a fresh decompile/analysis of the app, or a live gateway that actually has a water softener attached, to even know where to look. Until then, `ChildThingDiscoveryService` does not probe for `water-softener` at all (see ADR-006), so it is never proposed for discovery. Source: `ChildThingDiscoveryService.java` class Javadoc, ADR-005, ADR-006.

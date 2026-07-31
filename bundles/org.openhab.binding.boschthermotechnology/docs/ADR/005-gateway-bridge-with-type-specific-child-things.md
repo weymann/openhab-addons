@@ -4,6 +4,16 @@
 
 > Accepted. The `ventilation-zone` open question is resolved in ADR-006, which also defines the
 > concrete discovery algorithm, package structure, and handler design for this split.
+>
+> **Correction (2026-07-31, see `docs/OPEN-QUESTIONS.md`):** the `SystemType` device-classification
+> enum (`Boiler-*`, `HeatPump-*`, `AirConditioner-*`, `WaterSoftener`, `Icom-*`, `ConnectKey`,
+> `K30`/`K40`, `RRC`, ...) cited throughout this ADR as sourced from `myapp-api-analysis.md` could
+> not be reconfirmed on re-reading that file - it contains no `SystemType`, `WaterSoftener`, or
+> `PointtConstants` reference at all. Either the analysis file was trimmed after this ADR was
+> written, or the citation was never accurate. Every `SystemType`-based claim below (the `ac-unit`
+> and `water-softener` discovery signal in particular) should be treated as **unconfirmed**, not as
+> settled fact backed by the cited source - see `docs/OPEN-QUESTIONS.md` for what evidence would
+> actually close this.
 
 ## Context
 
