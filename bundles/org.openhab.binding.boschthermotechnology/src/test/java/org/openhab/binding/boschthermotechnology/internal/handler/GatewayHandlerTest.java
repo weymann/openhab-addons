@@ -15,9 +15,11 @@ package org.openhab.binding.boschthermotechnology.internal.handler;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CONFIG_GATEWAY_ID;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.OUTDOOR_TEMPERATURE;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_ACCOUNT;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_GATEWAY;
 
@@ -41,11 +43,13 @@ import com.google.gson.JsonPrimitive;
 
 /**
  * Unit tests for {@link GatewayHandler}: the happy path (poll succeeds, thing goes ONLINE), the
- * error path (poll fails, thing goes OFFLINE), and specifically the {@code updateStatus} override
- * that triggers child-thing discovery - this is a self-caught fix from the ADR-006 implementation
- * (see the class Javadoc) and is exactly the kind of regression a $QA test should pin down: it must
- * fire once on the OFFLINE-to-ONLINE transition, and must not re-fire on every subsequent
- * already-ONLINE poll cycle.
+ * error path (poll fails, thing goes OFFLINE), the partial-failure path (one bound system
+ * resource fails but the bridge still reaches ONLINE and still triggers child discovery - the
+ * ADR-006 "Poll-cycle resilience" decision, see {@code docs/changes/resilient-resource-polling/}),
+ * and specifically the {@code updateStatus} override that triggers child-thing discovery - this is
+ * a self-caught fix from the ADR-006 implementation (see the class Javadoc) and is exactly the
+ * kind of regression a $QA test should pin down: it must fire once on the OFFLINE-to-ONLINE
+ * transition, and must not re-fire on every subsequent already-ONLINE poll cycle.
  *
  * @author Bernd Weymann - Initial contribution
  */
@@ -112,6 +116,35 @@ class GatewayHandlerTest {
 
         // Assert
         callback.waitForStatus(ThingStatus.OFFLINE);
+    }
+
+    @Test
+    void whenSomeSystemResourcesFailThenThingStillGoesOnlineAndTriggersDiscovery() throws Exception {
+        // Arrange - one bound system resource fails, the rest succeed. Per ADR-006 "Poll-cycle
+        // resilience" this single failure must neither block the ONLINE transition nor the child
+        // discovery scan it triggers - this is the exact live failure mode that motivated that
+        // decision (a transient 504 on outdoor_t1 previously kept the whole bridge OFFLINE forever).
+        when(apiClient.getResource(any(), any(), any()))
+                .thenReturn(new ResourceDto("x", "Float", 0, new JsonPrimitive(12.3)));
+        when(apiClient.getResource(any(), any(), eq(OUTDOOR_TEMPERATURE)))
+                .thenThrow(new PointTApiException("Gateway Timeout", HttpStatus.GATEWAY_TIMEOUT_504));
+
+        java.util.concurrent.atomic.AtomicInteger scanCount = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.CountDownLatch firstScan = new java.util.concurrent.CountDownLatch(1);
+        handler.setChildDiscoveryScanTrigger(() -> {
+            scanCount.incrementAndGet();
+            firstScan.countDown();
+        });
+
+        // Act
+        handler.initialize();
+
+        // Assert
+        callback.waitForOnline();
+        if (!firstScan.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
+            fail("Child discovery scan was not triggered despite the bridge reaching ONLINE");
+        }
+        assertEquals(1, scanCount.get());
     }
 
     @Test

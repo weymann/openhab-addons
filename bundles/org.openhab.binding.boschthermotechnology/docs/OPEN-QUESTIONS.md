@@ -13,8 +13,8 @@ of sync with the inline TODOs it tracks.
 `myapp-api-analysis.md` and `buderus-reverse.md` (both at `C:\Projects\buderus-main\`, not inside
 this binding project) are the two reverse-engineering source documents cited throughout the code
 and ADRs. As of a full re-read on 2026-07-31: `myapp-api-analysis.md` catalogues ~232 read and 106
-write **endpoint paths** extracted from the decompiled MyBuderus app's Retrofit service interfaces
-- it confirms a given resource path _exists_, but does not describe the decompiled response-model
+write **endpoint paths** extracted from the decompiled MyBuderus app's Retrofit service interfaces -
+it confirms a given resource path _exists_, but does not describe the decompiled response-model
 classes, so it generally cannot answer the "what shape/enum does this value have" questions below.
 One partial exception is noted where it applies. It also contains no `SystemType`, `WaterSoftener`,
 or `PointtConstants` reference at all, despite ADR-005/ADR-006 citing exactly that as their source

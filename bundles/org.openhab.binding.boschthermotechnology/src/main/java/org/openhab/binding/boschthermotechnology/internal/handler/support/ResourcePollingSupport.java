@@ -108,6 +108,18 @@ public class ResourcePollingSupport {
      * from a {@code RefreshType} command), exactly as {@code GatewayHandler} did before ADR-006.
      *
      * <p>
+     * Each binding's resource fetch is isolated from the others (ADR-006, "Poll-cycle resilience"
+     * decision): a {@link PointTApiException} on one resource sets only that resource's channel to
+     * {@link UnDefType#UNDEF} and the loop continues with the remaining bindings, instead of
+     * aborting the whole cycle. The Thing goes {@code ONLINE} if at least one binding in the cycle
+     * succeeded, and only goes {@code OFFLINE}/{@code COMMUNICATION_ERROR} if every binding failed.
+     * This mirrors the reference implementation's {@code BuderusDataUpdateCoordinator}, which
+     * fetches each resource in its own try/except and only fails the whole update once none of
+     * them could be fetched. A {@link PointTAuthException} is the one failure that still aborts the
+     * remaining bindings immediately, without attempting them - a rejected token fails every
+     * subsequent call the same way, so nothing is gained from attempting them individually.
+     *
+     * <p>
      * {@code @SuppressWarnings("null")}: {@code binding.stateReader().apply(value)} triggers an
      * "unsafe interpretation of method return type as @NonNull" compiler info - {@code
      * java.util.function.Function} is not designed with null type annotations in mind, so this is
@@ -116,23 +128,48 @@ public class ResourcePollingSupport {
      */
     @SuppressWarnings("null")
     public void poll() {
+        String accessToken;
+        PointTApiClient apiClient;
         try {
-            String accessToken = accessProvider.getValidAccessToken();
-            PointTApiClient apiClient = accessProvider.getApiClient();
-            for (ChannelResourceBinding binding : bindings) {
-                ResourceDto resource = apiClient.getResource(accessToken, gatewayId, binding.resourcePath());
-                JsonElement value = resource.value;
-                stateUpdater.accept(binding.channelId(),
-                        value == null ? UnDefType.NULL : binding.stateReader().apply(value));
-            }
-            statusUpdater.updateStatus(ThingStatus.ONLINE, ThingStatusDetail.NONE, null);
+            accessToken = accessProvider.getValidAccessToken();
+            apiClient = accessProvider.getApiClient();
         } catch (PointTAuthException e) {
             accessProvider.invalidateAccessToken();
             logger.debug("Access token rejected during poll: {}", e.getMessage());
             statusUpdater.updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+            return;
         } catch (PointTApiException e) {
-            logger.debug("Poll failed: {}", e.getMessage());
+            logger.debug("Poll aborted, could not obtain access token or API client: {}", e.getMessage());
             statusUpdater.updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+            return;
+        }
+
+        int succeeded = 0;
+        @Nullable
+        String lastFailureMessage = null;
+        for (ChannelResourceBinding binding : bindings) {
+            try {
+                ResourceDto resource = apiClient.getResource(accessToken, gatewayId, binding.resourcePath());
+                JsonElement value = resource.value;
+                stateUpdater.accept(binding.channelId(),
+                        value == null ? UnDefType.NULL : binding.stateReader().apply(value));
+                succeeded++;
+            } catch (PointTAuthException e) {
+                accessProvider.invalidateAccessToken();
+                logger.debug("Access token rejected during poll: {}", e.getMessage());
+                statusUpdater.updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+                return;
+            } catch (PointTApiException e) {
+                logger.debug("Poll failed for {}: {}", binding.resourcePath(), e.getMessage());
+                stateUpdater.accept(binding.channelId(), UnDefType.UNDEF);
+                lastFailureMessage = e.getMessage();
+            }
+        }
+
+        if (succeeded > 0) {
+            statusUpdater.updateStatus(ThingStatus.ONLINE, ThingStatusDetail.NONE, null);
+        } else {
+            statusUpdater.updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, lastFailureMessage);
         }
     }
 

@@ -41,7 +41,8 @@ import static org.openhab.binding.boschthermotechnology.internal.BoschThermotech
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
@@ -115,7 +116,7 @@ public class HeatpumpHandler extends BaseThingHandler {
     private final Logger logger = LoggerFactory.getLogger(HeatpumpHandler.class);
 
     private @Nullable ResourcePollingSupport pollingSupport;
-    private @Nullable Future<?> discoveryFuture;
+    private @Nullable ScheduledFuture<?> discoveryFuture;
 
     public HeatpumpHandler(Thing thing) {
         super(thing);
@@ -130,73 +131,133 @@ public class HeatpumpHandler extends BaseThingHandler {
         }
 
         updateStatus(ThingStatus.UNKNOWN);
-        // $QA: submit() instead of execute() so a rapid initialize()/dispose() (e.g. the user
-        // reconfigures the thing seconds after adding it) can actually cancel this in-flight
-        // discovery call from dispose() - see the cancellation there.
-        discoveryFuture = scheduler.submit(() -> discoverCircuitsAndStartPolling(config));
+        // ADR-006 "Heatpump circuit discovery resilience": retried on config.refreshInterval
+        // instead of a one-shot submit() - a transient failure here must not leave this Thing
+        // permanently OFFLINE with no channels and nothing left to retry it. See the no-op guard
+        // at the top of discoverCircuitsAndStartPolling() for what stops this from repeating
+        // forever once discovery has actually succeeded.
+        discoveryFuture = scheduler.scheduleWithFixedDelay(() -> discoverCircuitsAndStartPolling(config), 0,
+                config.refreshInterval, TimeUnit.SECONDS);
     }
 
     /**
-     * Reads the circuit lists once at startup to build this thing's dynamic channel groups, then
-     * starts regular polling. Runs on the handler's own scheduler (not the openHAB event thread)
-     * since it makes blocking HTTP calls, exactly like the regular poll cycle does.
+     * Reads the circuit lists to build this thing's dynamic channel groups, then starts regular
+     * polling. Runs on the handler's own scheduler (not the openHAB event thread) since it makes
+     * blocking HTTP calls, exactly like the regular poll cycle does.
+     *
+     * <p>
+     * ADR-006 "Heatpump circuit discovery resilience": scheduled repeatedly on
+     * {@code config.refreshInterval} (see {@link #initialize()}) instead of run once, so a failed
+     * attempt is retried automatically instead of leaving this Thing permanently {@code OFFLINE}
+     * with no channels. Once discovery has succeeded and {@link #pollingSupport} is set, every
+     * further scheduled invocation is a no-op - it must not rebuild channels (and silently unlink
+     * the user's existing Items) on every subsequent cycle.
      */
     private void discoverCircuitsAndStartPolling(SubThingConfiguration config) {
+        if (pollingSupport != null) {
+            return;
+        }
+
         GatewayHandler gatewayHandler = getGatewayHandler();
         if (gatewayHandler == null) {
             updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.BRIDGE_UNINITIALIZED);
             return;
         }
 
+        String accessToken;
+        PointTApiClient apiClient;
         try {
-            String accessToken = gatewayHandler.getValidAccessToken();
-            PointTApiClient apiClient = gatewayHandler.getApiClient();
-            List<String> heatingCircuitIds = apiClient.listResourceIds(accessToken, config.gatewayId,
-                    HEATING_CIRCUITS_LIST);
-            List<String> dhwCircuitIds = apiClient.listResourceIds(accessToken, config.gatewayId, DHW_CIRCUITS_LIST);
-
-            // $QA: both lists empty is treated as a discovery failure, not "zero circuits" - bail
-            // out *before* touching this thing's channels. Rebuilding with an empty/near-empty
-            // channel list here would silently unlink every Item the user already has on a working
-            // thing if a transient API hiccup returned no circuits on a later re-initialize().
-            if (heatingCircuitIds.isEmpty() && dhwCircuitIds.isEmpty()) {
-                updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
-                        "No heating or DHW circuits were reported for gateway " + config.gatewayId);
-                return;
-            }
-
-            List<Channel> channels = new ArrayList<>();
-            List<ChannelResourceBinding> bindings = new ArrayList<>();
-
-            // $QA: group id is derived from the circuit's own id (e.g. "heating-circuit-hc1"), not
-            // its position in the list. The PointT API gives no ordering guarantee between calls -
-            // indexing by position would silently remap an existing Item link onto a different
-            // physical circuit if the API ever returned the list in a different order (e.g. after a
-            // gateway firmware update or an openHAB restart).
-            for (String circuitId : heatingCircuitIds) {
-                addHeatingCircuit(channels, bindings, GROUP_HEATING_CIRCUIT_PREFIX + circuitId, circuitId);
-            }
-
-            for (String circuitId : dhwCircuitIds) {
-                addDhwCircuit(channels, bindings, GROUP_DHW_CIRCUIT_PREFIX + circuitId, circuitId);
-            }
-
-            addHeatSource(channels, bindings, GROUP_HEAT_SOURCE_PREFIX + HEAT_SOURCE_ID_DEFAULT);
-
-            updateThing(editThing().withChannels(channels).build());
-
-            ResourcePollingSupport support = new ResourcePollingSupport(this::updateState, this::updateStatus,
-                    gatewayHandler, config.gatewayId, bindings);
-            pollingSupport = support;
-            support.start(scheduler, config.refreshInterval);
+            accessToken = gatewayHandler.getValidAccessToken();
+            apiClient = gatewayHandler.getApiClient();
         } catch (PointTAuthException e) {
             gatewayHandler.invalidateAccessToken();
             logger.debug("Access token rejected while discovering circuits: {}", e.getMessage());
             updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+            return;
         } catch (PointTApiException e) {
-            logger.warn("Could not discover heating/DHW circuits for gateway {}: {}", config.gatewayId, e.getMessage());
+            logger.debug("Could not obtain access token or API client, will retry: {}", e.getMessage());
             updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+            return;
         }
+
+        // The two list calls are isolated from each other (ADR-006 "Heatpump circuit discovery
+        // resilience"): a failure on one must not prevent the other from being attempted in the
+        // same cycle. Unlike the regular poll loop, though, we only proceed past both calls if
+        // *neither* failed - see the $QA reasoning below about not touching channels on a partial
+        // result.
+        List<String> heatingCircuitIds = List.of();
+        List<String> dhwCircuitIds = List.of();
+        boolean discoveryFailed = false;
+        @Nullable
+        String lastFailureMessage = null;
+
+        try {
+            heatingCircuitIds = apiClient.listResourceIds(accessToken, config.gatewayId, HEATING_CIRCUITS_LIST);
+        } catch (PointTAuthException e) {
+            gatewayHandler.invalidateAccessToken();
+            logger.debug("Access token rejected while discovering heating circuits: {}", e.getMessage());
+            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+            return;
+        } catch (PointTApiException e) {
+            logger.debug("Could not discover heating circuits for gateway {}, will retry: {}", config.gatewayId,
+                    e.getMessage());
+            discoveryFailed = true;
+            lastFailureMessage = e.getMessage();
+        }
+
+        try {
+            dhwCircuitIds = apiClient.listResourceIds(accessToken, config.gatewayId, DHW_CIRCUITS_LIST);
+        } catch (PointTAuthException e) {
+            gatewayHandler.invalidateAccessToken();
+            logger.debug("Access token rejected while discovering DHW circuits: {}", e.getMessage());
+            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+            return;
+        } catch (PointTApiException e) {
+            logger.debug("Could not discover DHW circuits for gateway {}, will retry: {}", config.gatewayId,
+                    e.getMessage());
+            discoveryFailed = true;
+            lastFailureMessage = e.getMessage();
+        }
+
+        if (discoveryFailed) {
+            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, lastFailureMessage);
+            return;
+        }
+
+        // $QA: both lists empty is treated as a discovery failure, not "zero circuits" - bail
+        // out *before* touching this thing's channels. Rebuilding with an empty/near-empty
+        // channel list here would silently unlink every Item the user already has on a working
+        // thing if a transient API hiccup returned no circuits on a later re-initialize().
+        if (heatingCircuitIds.isEmpty() && dhwCircuitIds.isEmpty()) {
+            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+                    "No heating or DHW circuits were reported for gateway " + config.gatewayId);
+            return;
+        }
+
+        List<Channel> channels = new ArrayList<>();
+        List<ChannelResourceBinding> bindings = new ArrayList<>();
+
+        // $QA: group id is derived from the circuit's own id (e.g. "heating-circuit-hc1"), not
+        // its position in the list. The PointT API gives no ordering guarantee between calls -
+        // indexing by position would silently remap an existing Item link onto a different
+        // physical circuit if the API ever returned the list in a different order (e.g. after a
+        // gateway firmware update or an openHAB restart).
+        for (String circuitId : heatingCircuitIds) {
+            addHeatingCircuit(channels, bindings, GROUP_HEATING_CIRCUIT_PREFIX + circuitId, circuitId);
+        }
+
+        for (String circuitId : dhwCircuitIds) {
+            addDhwCircuit(channels, bindings, GROUP_DHW_CIRCUIT_PREFIX + circuitId, circuitId);
+        }
+
+        addHeatSource(channels, bindings, GROUP_HEAT_SOURCE_PREFIX + HEAT_SOURCE_ID_DEFAULT);
+
+        updateThing(editThing().withChannels(channels).build());
+
+        ResourcePollingSupport support = new ResourcePollingSupport(this::updateState, this::updateStatus,
+                gatewayHandler, config.gatewayId, bindings);
+        pollingSupport = support;
+        support.start(scheduler, config.refreshInterval);
     }
 
     private void addHeatingCircuit(List<Channel> channels, List<ChannelResourceBinding> bindings, String groupId,
@@ -299,7 +360,7 @@ public class HeatpumpHandler extends BaseThingHandler {
         // $QA: cancel a still-in-flight discovery task first. Without this, a rapid add/remove of
         // this thing could let discoverCircuitsAndStartPolling() finish *after* dispose() and call
         // updateThing()/updateStatus() on an already-disposed handler.
-        Future<?> discovery = discoveryFuture;
+        ScheduledFuture<?> discovery = discoveryFuture;
         if (discovery != null) {
             discovery.cancel(true);
         }

@@ -9,6 +9,16 @@
 > in the discovery table) was attributed to `myapp-api-analysis.md`, but that file - re-read in
 > full - contains no `SystemType`, `WaterSoftener`, or `PointtConstants` mention. Treat these as
 > **unconfirmed**, not as a settled fact from the cited source. See the same correction on ADR-005.
+>
+> **Extension (2026-08-03):** the "500, retry later and don't decide either way" gap this ADR
+> flagged below for discovery probes turned out to also apply to the regular
+> `ResourcePollingSupport.poll()` loop, observed live as a single transient gateway `504`
+> preventing the `gateway` bridge from ever reaching `ONLINE` (and therefore never triggering
+> child discovery at all). See the new "Poll-cycle resilience" decision below and
+> `docs/changes/resilient-resource-polling/`. The same review also found a related but worse
+> problem specific to `heatpump`'s one-time circuit discovery (see "`heatpump`'s dynamic channel
+> groups" below): it had no retry at all, not even the flawed one `poll()` had - see "Heatpump
+> circuit discovery resilience" below.
 
 ## Context
 
@@ -59,6 +69,33 @@ than throwing `PointTApiException` (currently every non-2xx status throws - `get
 new `tryGetResource(...)` variant, or `PointTApiException` needs an HTTP-status field so
 `ChildThingDiscoveryService` can distinguish "404, thing does not exist" from "500, retry later
 and don't decide either way").
+
+### Poll-cycle resilience — resolved
+
+`ResourcePollingSupport.poll()` originally wrapped its entire loop over a Thing's bound resources
+in one try/catch: the first resource that failed aborted the whole cycle and set the Thing
+`OFFLINE`, even if every other bound resource would have succeeded. This is now caught per
+binding instead: a `PointTApiException` on one resource sets only that resource's channel to
+`UNDEF` and lets the loop continue to the remaining bindings; the Thing status is `ONLINE` if at
+least one binding in the cycle succeeded, and `OFFLINE`/`COMMUNICATION_ERROR` only if every
+binding in the cycle failed. A `PointTAuthException` still aborts the remaining bindings
+immediately without attempting them - a rejected token fails every subsequent call the same way,
+so nothing is gained from attempting them individually.
+
+This directly fixes the observed failure mode described in the Status correction above: a single
+transient `504` on the gateway's own `outdoor_t1` resource kept the `gateway` bridge from ever
+reaching `ONLINE`, which meant `triggerChildDiscoveryScan()` (see "Discovery algorithm" above)
+never fired for any of the eight child thing-types - not because they were absent, but because
+one unrelated system channel had a bad poll cycle. It also mirrors the error handling already
+used by the reference implementation this binding was built from (`buderus_ha`'s
+`BuderusDataUpdateCoordinator._async_update_data`: per-resource `try`/`except`, only fails the
+whole update if literally none of the resources could be fetched).
+
+Full requirements: `docs/changes/resilient-resource-polling/specs/polling/spec.md`. This is
+narrower than the discovery-probe gap in the paragraph above - it changes how
+`ResourcePollingSupport` handles a `PointTApiException` it already receives, not
+`PointTApiClient`'s exception contract itself. The discovery-probe gap (`tryGetResource`
+distinguishing 404 from other errors) remains open.
 
 ### Package and class structure
 
@@ -144,6 +181,38 @@ _instances_. `HeatpumpHandler.initialize()`:
 This mirrors the existing `hc1`/`dhw1` hardcoding in `BoschThermotechnologyBindingConstants.ResourcePaths`
 today, generalized to N ids instead of a fixed one.
 
+### Heatpump circuit discovery resilience — resolved
+
+`HeatpumpHandler.discoverCircuitsAndStartPolling()` (see above) originally ran exactly once, via
+`scheduler.submit(...)` from `initialize()`, with both circuit-list calls (`heatingCircuits`,
+`dhwCircuits`) inside one try/catch: the first one to fail aborted the whole attempt, and - unlike
+`ResourcePollingSupport.poll()` - nothing ever retried it. A single transient failure left the
+`heatpump` Thing `OFFLINE` with zero channels indefinitely, recoverable only by a manual
+disable/enable or a config edit forcing re-initialization. This is a worse instance of the same
+underlying problem "Poll-cycle resilience" (above) fixed for the regular poll loop.
+
+Two changes resolve it:
+
+- The two circuit-list calls are now isolated from each other the same way `poll()` isolates its
+  bindings: a `PointTApiException` on `heatingCircuits` does not prevent `dhwCircuits` from being
+  attempted in the same cycle. Unlike `poll()`, though, discovery only proceeds to build channels
+  if **both** calls succeeded without exception - a partial circuit list must not rebuild this
+  thing's dynamic channel groups (see the `$QA` reasoning already in that method about not
+  silently unlinking a user's existing Items). `PointTAuthException` on either call still aborts
+  the remaining call immediately, same as `poll()`.
+- `initialize()` now schedules `discoverCircuitsAndStartPolling()` with
+  `scheduler.scheduleWithFixedDelay(..., 0, config.refreshInterval, TimeUnit.SECONDS)` instead of a
+  one-shot `scheduler.submit(...)`, so a failed attempt is retried on the same cadence as regular
+  polling. The method itself guards against repeating the channel-build/`ResourcePollingSupport`
+  construction once it has already succeeded (`if (pollingSupport != null) return;`), rather than
+  self-cancelling the now-repeating `discoveryFuture` from within its own scheduled execution -
+  self-cancellation would race against that field not yet being published when the very first
+  (zero-delay) execution starts. The repeating schedule keeps running as a cheap no-op after
+  success; `dispose()`'s existing `discoveryFuture.cancel(true)` still stops it on Thing removal or
+  reconfiguration.
+
+Full requirements: `docs/changes/resilient-resource-polling/specs/polling/spec.md`.
+
 ### `BoschThermotechnologyHandlerFactory` changes
 
 - `SUPPORTED_THING_TYPES_UIDS` gains the eight new `ThingTypeUID`s.
@@ -175,7 +244,8 @@ today, generalized to N ids instead of a fixed one.
 - `PointTApiClient` needs a new "does this resource exist" contract (`tryGetResource` /
   HTTP-status-aware exception) that does not exist today - every current call site treats any
   non-2xx response as a hard failure. This is a small but real API contract change to a class
-  `GatewayHandler` already depends on.
+  `GatewayHandler` already depends on. (Scoped to discovery probes only - the regular poll loop's
+  version of this problem is resolved separately, see "Poll-cycle resilience" above.)
 - Dynamic channel groups (`heatpump`) are more complex to implement and test than the fully static
   channel groups every other thing-type uses, and are a newer pattern in this codebase than the
   static `thing-types.xml` approach used so far.

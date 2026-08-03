@@ -16,9 +16,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CONFIG_GATEWAY_ID;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CONFIG_REFRESH_INTERVAL;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.DHW_CIRCUITS_LIST;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.HEATING_CIRCUITS_LIST;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_ACCOUNT;
@@ -28,12 +32,15 @@ import static org.openhab.binding.boschthermotechnology.internal.BoschThermotech
 import java.util.List;
 import java.util.Map;
 
+import org.eclipse.jetty.http.HttpStatus;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTApiClient;
+import org.openhab.binding.boschthermotechnology.internal.api.PointTApiException;
+import org.openhab.binding.boschthermotechnology.internal.dto.ResourceDto;
 import org.openhab.binding.boschthermotechnology.internal.mock.CallbackMock;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.library.types.DecimalType;
@@ -51,7 +58,10 @@ import com.google.gson.JsonPrimitive;
 /**
  * Unit tests for {@link HeatpumpHandler}: the happy path (circuits discovered, thing goes ONLINE),
  * the error path ($QA fix: both circuit lists empty must not wipe existing channels and must go
- * OFFLINE), and the DHW operation mode Number-code <-> API-String mapping table.
+ * OFFLINE), the ADR-006 "Heatpump circuit discovery resilience" behavior (a failing circuit-list
+ * call must not prevent the other one from being attempted, and a failed discovery attempt must be
+ * retried automatically instead of leaving this thing permanently OFFLINE), and the DHW operation
+ * mode Number-code <-> API-String mapping table.
  *
  * @author Bernd Weymann - Initial contribution
  */
@@ -64,9 +74,9 @@ class HeatpumpHandlerTest {
     private GatewayHandler gatewayHandler = mock(GatewayHandler.class);
     private PointTApiClient apiClient = mock(PointTApiClient.class);
     private CallbackMock callback = new CallbackMock();
-    private HeatpumpHandler handler = createHandler();
+    private HeatpumpHandler handler = createHandler(60);
 
-    private HeatpumpHandler createHandler() {
+    private HeatpumpHandler createHandler(int refreshIntervalSeconds) {
         gatewayHandler = mock(GatewayHandler.class);
         apiClient = mock(PointTApiClient.class);
         callback = new CallbackMock();
@@ -75,7 +85,9 @@ class HeatpumpHandlerTest {
         gatewayBridge.setHandler(gatewayHandler);
 
         Thing heatpumpThing = ThingBuilder.create(THING_TYPE_HEATPUMP, HEATPUMP_UID).withBridge(GATEWAY_UID)
-                .withConfiguration(new Configuration(Map.of(CONFIG_GATEWAY_ID, "gw1"))).build();
+                .withConfiguration(new Configuration(
+                        Map.of(CONFIG_GATEWAY_ID, "gw1", CONFIG_REFRESH_INTERVAL, refreshIntervalSeconds)))
+                .build();
 
         callback.setBridge(gatewayBridge);
         HeatpumpHandler heatpumpHandler = new HeatpumpHandler(heatpumpThing);
@@ -85,7 +97,7 @@ class HeatpumpHandlerTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        handler = createHandler();
+        handler = createHandler(60);
         when(gatewayHandler.getApiClient()).thenReturn(apiClient);
         when(gatewayHandler.getValidAccessToken()).thenReturn("token");
     }
@@ -101,8 +113,7 @@ class HeatpumpHandlerTest {
         when(apiClient.listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST))).thenReturn(List.of("hc1"));
         when(apiClient.listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST))).thenReturn(List.of("dhw1"));
         when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new org.openhab.binding.boschthermotechnology.internal.dto.ResourceDto("x", "Float", 0,
-                        new JsonPrimitive(21.0)));
+                .thenReturn(new ResourceDto("x", "Float", 0, new JsonPrimitive(21.0)));
 
         // Act
         handler.initialize();
@@ -126,6 +137,88 @@ class HeatpumpHandlerTest {
         // must return before calling updateThing(), so a transient API hiccup can never wipe an
         // already-working thing's channels.
         callback.waitForStatus(ThingStatus.OFFLINE);
+    }
+
+    @Test
+    void whenHeatingCircuitsFailsThenDhwCircuitsIsStillAttempted() throws Exception {
+        // Arrange - heatingCircuits fails; dhwCircuits would succeed if it were tried. ADR-006
+        // "Heatpump circuit discovery resilience": the two list calls are isolated from each other,
+        // so a failure on one must not prevent the other from being attempted in the same cycle -
+        // even though, per the $QA reasoning already in the handler, a partial result still must
+        // not build any channels.
+        when(apiClient.listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST)))
+                .thenThrow(new PointTApiException("Gateway Timeout", HttpStatus.GATEWAY_TIMEOUT_504));
+        when(apiClient.listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST))).thenReturn(List.of("dhw1"));
+
+        // Act
+        handler.initialize();
+
+        // Assert
+        callback.waitForStatus(ThingStatus.OFFLINE);
+        verify(apiClient, times(1)).listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST));
+        assertTrue(handler.getThing().getChannels().isEmpty(),
+                "A partial circuit-discovery result must not build any channels");
+    }
+
+    @Test
+    void whenDiscoveryFailsOnceThenALaterRetrySucceeds() throws Exception {
+        // Arrange - fast retry cadence (1s) so the automatic retry (ADR-006 "Heatpump circuit
+        // discovery resilience") is observable within the test timeout; the first attempt fails,
+        // a later scheduled attempt succeeds. createHandler() builds fresh gatewayHandler/apiClient
+        // mocks, so the bridge stubs from @BeforeEach must be re-applied to the new mock instances.
+        handler = createHandler(1);
+        when(gatewayHandler.getApiClient()).thenReturn(apiClient);
+        when(gatewayHandler.getValidAccessToken()).thenReturn("token");
+        when(apiClient.listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST)))
+                .thenThrow(new PointTApiException("Gateway Timeout", HttpStatus.GATEWAY_TIMEOUT_504))
+                .thenReturn(List.of("hc1"));
+        when(apiClient.listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST))).thenReturn(List.of());
+        when(apiClient.getResource(any(), any(), any()))
+                .thenReturn(new ResourceDto("x", "Float", 0, new JsonPrimitive(21.0)));
+
+        // Act
+        handler.initialize();
+
+        // Assert - reaching ONLINE is only possible via the retried, successful attempt; the
+        // invocation count confirms it was actually retried and not a lucky single success
+        callback.waitForOnline();
+        assertTrue(handler.getThing().getChannel("heating-circuit-hc1#manual-room-setpoint") != null);
+        verify(apiClient, atLeast(2)).listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST));
+    }
+
+    @Test
+    void whenDiscoverySucceedsThenFurtherScheduledAttemptsAreNoOp() throws Exception {
+        // Arrange - fast retry cadence so multiple scheduled discovery cycles elapse within the
+        // test, to prove the guard in discoverCircuitsAndStartPolling() actually stops the repeated
+        // schedule from rebuilding channels after the first success. createHandler() builds fresh
+        // gatewayHandler/apiClient mocks, so the bridge stubs from @BeforeEach must be re-applied.
+        handler = createHandler(1);
+        when(gatewayHandler.getApiClient()).thenReturn(apiClient);
+        when(gatewayHandler.getValidAccessToken()).thenReturn("token");
+        when(apiClient.listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST))).thenReturn(List.of("hc1"));
+        when(apiClient.listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST))).thenReturn(List.of());
+        when(apiClient.getResource(any(), any(), any()))
+                .thenReturn(new ResourceDto("x", "Float", 0, new JsonPrimitive(21.0)));
+
+        // Act
+        handler.initialize();
+        callback.waitForOnline();
+        awaitBriefly();
+
+        // Assert - exactly one discovery attempt ever ran the circuit-list calls, despite the
+        // repeating schedule continuing to fire every second in the background
+        verify(apiClient, times(1)).listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST));
+        verify(apiClient, times(1)).listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST));
+    }
+
+    /**
+     * Bounded wait used only to let a few more scheduled discovery cycles elapse in the background
+     * - there is no positive event to poll for here (the point of the test is that nothing further
+     * happens), so a short, generous timeout is the accepted trade-off, mirroring
+     * {@code GatewayHandlerTest#awaitBriefly()}.
+     */
+    private void awaitBriefly() throws InterruptedException {
+        Thread.sleep(2500);
     }
 
     @ParameterizedTest
