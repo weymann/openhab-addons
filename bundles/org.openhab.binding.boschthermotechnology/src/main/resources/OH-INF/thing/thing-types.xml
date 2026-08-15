@@ -255,8 +255,10 @@
 	</thing-type>
 
 	<!--
-		Energy Monitoring Thing: historical recordings (recordings/*), always proposed alongside
-		heatpump since it depends on the same heat source existing - see ADR-006.
+		Energy Monitoring Thing: historical recordings (recordings/*) for boiler systems only -
+		proposed only when the gateway's detected system type is boiler, see ADR-010 (supersedes
+		the earlier ADR-006 "always proposed alongside heatpump" claim). Heat-pump systems get
+		energy-monitoring-compressor/-eheater instead.
 		TODO ($Dev): the recordings/* endpoints may return a time series (YRecording, per
 		myapp-api-analysis.md) rather than a single scalar - confirm the exact response shape
 		against a live gateway before release. Until then these channels are populated with
@@ -275,6 +277,62 @@
 			<channel id="actual-ch-power" typeId="energy-actual-ch-power"/>
 			<channel id="actual-dhw-power" typeId="energy-actual-dhw-power"/>
 			<channel id="total-consumed-energy" typeId="energy-total-consumed-energy"/>
+		</channels>
+
+		<config-description>
+			<parameter name="gatewayId" type="text" required="true">
+				<label>Gateway ID</label>
+				<description>The gateway id this energy monitoring belongs to. Filled in automatically by discovery.</description>
+			</parameter>
+			<parameter name="refreshInterval" type="integer" unit="s" min="1">
+				<label>Refresh Interval</label>
+				<default>60</default>
+				<advanced>true</advanced>
+			</parameter>
+		</config-description>
+	</thing-type>
+
+	<!-- Energy Monitoring Compressor Thing: heat-pump-only, see ADR-010. Not proposed for boiler systems (those get energy-monitoring). -->
+	<thing-type id="energy-monitoring-compressor">
+		<supported-bridge-type-refs>
+			<bridge-type-ref id="gateway"/>
+		</supported-bridge-type-refs>
+
+		<label>Bosch Thermotechnology Energy Monitoring (Compressor)</label>
+		<description>Historical compressor energy recordings of one gateway's heat pump.</description>
+
+		<channels>
+			<channel id="compressor-ch-power" typeId="energy-compressor-ch-power"/>
+			<channel id="compressor-dhw-power" typeId="energy-compressor-dhw-power"/>
+			<channel id="compressor-total-power" typeId="energy-compressor-total-power"/>
+		</channels>
+
+		<config-description>
+			<parameter name="gatewayId" type="text" required="true">
+				<label>Gateway ID</label>
+				<description>The gateway id this energy monitoring belongs to. Filled in automatically by discovery.</description>
+			</parameter>
+			<parameter name="refreshInterval" type="integer" unit="s" min="1">
+				<label>Refresh Interval</label>
+				<default>60</default>
+				<advanced>true</advanced>
+			</parameter>
+		</config-description>
+	</thing-type>
+
+	<!-- Energy Monitoring EHeater Thing: heat-pump-only, see ADR-010. Not proposed for boiler systems (those get energy-monitoring). -->
+	<thing-type id="energy-monitoring-eheater">
+		<supported-bridge-type-refs>
+			<bridge-type-ref id="gateway"/>
+		</supported-bridge-type-refs>
+
+		<label>Bosch Thermotechnology Energy Monitoring (Electric Heater)</label>
+		<description>Historical electric-backup-heater energy recordings of one gateway's heat pump.</description>
+
+		<channels>
+			<channel id="eheater-ch-power" typeId="energy-eheater-ch-power"/>
+			<channel id="eheater-dhw-power" typeId="energy-eheater-dhw-power"/>
+			<channel id="eheater-total-power" typeId="energy-eheater-total-power"/>
 		</channels>
 
 		<config-description>
@@ -701,6 +759,57 @@
 		<item-type>Number:Energy</item-type>
 		<label>Total Consumed Energy</label>
 		<description>Total consumed energy of the heat source. Same time-series caveat as actual-ch-power.</description>
+		<state readOnly="true" pattern="%.1f %unit%"/>
+	</channel-type>
+
+	<channel-type id="energy-compressor-ch-power">
+		<item-type>Number:Power</item-type>
+		<label>Compressor Central Heating Power</label>
+		<description>
+			Heat-pump compressor power for central heating. See ADR-010. TODO ($Dev): confirm
+			whether this resource
+			returns a single scalar or a time series against a live
+			gateway - see the thing-type description.
+		</description>
+		<state readOnly="true" pattern="%.1f %unit%"/>
+	</channel-type>
+
+	<channel-type id="energy-compressor-dhw-power">
+		<item-type>Number:Power</item-type>
+		<label>Compressor DHW Power</label>
+		<description>Heat-pump compressor power for domestic hot water. Same time-series caveat as compressor-ch-power.</description>
+		<state readOnly="true" pattern="%.1f %unit%"/>
+	</channel-type>
+
+	<channel-type id="energy-compressor-total-power">
+		<item-type>Number:Power</item-type>
+		<label>Compressor Total Power</label>
+		<description>Total heat-pump compressor power. Same time-series caveat as compressor-ch-power.</description>
+		<state readOnly="true" pattern="%.1f %unit%"/>
+	</channel-type>
+
+	<channel-type id="energy-eheater-ch-power">
+		<item-type>Number:Power</item-type>
+		<label>Electric Heater Central Heating Power</label>
+		<description>
+			Electric backup heater power for central heating. See ADR-010. Same time-series
+			caveat as
+			compressor-ch-power.
+		</description>
+		<state readOnly="true" pattern="%.1f %unit%"/>
+	</channel-type>
+
+	<channel-type id="energy-eheater-dhw-power">
+		<item-type>Number:Power</item-type>
+		<label>Electric Heater DHW Power</label>
+		<description>Electric backup heater power for domestic hot water. Same time-series caveat as compressor-ch-power.</description>
+		<state readOnly="true" pattern="%.1f %unit%"/>
+	</channel-type>
+
+	<channel-type id="energy-eheater-total-power">
+		<item-type>Number:Power</item-type>
+		<label>Electric Heater Total Power</label>
+		<description>Total electric backup heater power. Same time-series caveat as compressor-ch-power.</description>
 		<state readOnly="true" pattern="%.1f %unit%"/>
 	</channel-type>
 

@@ -59,7 +59,8 @@ available for a manual Inbox scan.
 | `pool` | probe `GET resource/pool/enabled`; 404/error = absent | 0..1 |
 | `ventilation-zone` | probe `GET resource/ventilation/zone1`; 404/error = absent | 0..1 (all zones of one gateway, if the API ever supports more than `zone1`, become dynamic channel groups the same way `heatpump` handles multiple circuits) |
 | `zone-thermostat` | `GET resource/zones/list` returns N entries → one thing per entry | 0..n |
-| `energy-monitoring` | proposed whenever `heatpump` is proposed - no separate probe, since energy recordings require a heat source to exist | 0..1 |
+| `energy-monitoring` | **Superseded by ADR-010 (2026-08-15):** proposed only when the gateway's detected system type is boiler, not unconditionally whenever `heatpump` is proposed - see ADR-010 for the system-type probe (`/system/type`, falling back to `/heatSources/hs1/type`) | 0..1 |
+| `energy-monitoring-compressor` / `energy-monitoring-eheater` | **Added by ADR-010 (2026-08-15):** proposed only when the gateway's detected system type is heat pump | 0..1 each |
 | `ac-unit` | probe `GET resource/airConditioning/standardFunctions`; 404/error = absent | 0..1 |
 | `water-softener` | probe a water-softener resource path - **TODO ($Dev): no resource path, endpoint, or device-type string for a water softener was found anywhere in `myapp-api-analysis.md` on re-reading it (see the Status correction above) - not even the `watersoftener`/`PointtConstants.POINT_DEVICE_TYPE_WATER_SOFTENER` string previously cited here. This needs a live gateway with a water softener attached, or a fresh app analysis, before this probe can be implemented at all.** | 0..1 |
 

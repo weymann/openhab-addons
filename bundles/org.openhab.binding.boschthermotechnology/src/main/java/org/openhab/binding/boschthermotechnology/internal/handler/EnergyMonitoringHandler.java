@@ -38,8 +38,10 @@ import org.openhab.core.types.RefreshType;
 
 /**
  * The {@link EnergyMonitoringHandler} represents the historical energy-monitoring recordings of
- * one gateway's heat source(s) - always proposed alongside {@code heatpump} since it depends on
- * the same heat source existing, see ADR-006.
+ * one gateway's boiler heat source - only proposed for boiler systems (never heat-pump systems,
+ * which get {@link EnergyMonitoringCompressorHandler}/{@link EnergyMonitoringEHeaterHandler}
+ * instead), see ADR-010 (supersedes the earlier ADR-006 "always proposed alongside heatpump"
+ * design).
  *
  * <p>
  * TODO ($Dev): confirm whether the {@code recordings/*} endpoints return a single scalar or a

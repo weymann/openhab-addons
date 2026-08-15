@@ -29,8 +29,9 @@ import org.openhab.core.thing.ThingTypeUID;
  * <p>
  * Since ADR-005/ADR-006, {@code gateway} is a bridge holding only box-level system channels; the
  * heating-circuit/DHW/heat-source/PV/pool/ventilation/zone-thermostat/energy-monitoring/AC/water
- * softener channels formerly bundled into one {@code gateway} thing are now split across eight
- * sibling child thing-types.
+ * softener channels formerly bundled into one {@code gateway} thing are now split across sibling
+ * child thing-types. Since ADR-010, {@code energy-monitoring} is joined by two heat-pump-only
+ * siblings, {@code energy-monitoring-compressor} and {@code energy-monitoring-eheater}.
  *
  * @author Bernd Weymann - Initial contribution
  */
@@ -48,6 +49,16 @@ public class BoschThermotechnologyBindingConstants {
     public static final ThingTypeUID THING_TYPE_VENTILATION_ZONE = new ThingTypeUID(BINDING_ID, "ventilation-zone");
     public static final ThingTypeUID THING_TYPE_ZONE_THERMOSTAT = new ThingTypeUID(BINDING_ID, "zone-thermostat");
     public static final ThingTypeUID THING_TYPE_ENERGY_MONITORING = new ThingTypeUID(BINDING_ID, "energy-monitoring");
+    /**
+     * Heat-pump-only, see ADR-010. Not proposed for boiler systems (those get {@link #THING_TYPE_ENERGY_MONITORING}).
+     */
+    public static final ThingTypeUID THING_TYPE_ENERGY_MONITORING_COMPRESSOR = new ThingTypeUID(BINDING_ID,
+            "energy-monitoring-compressor");
+    /**
+     * Heat-pump-only, see ADR-010. Not proposed for boiler systems (those get {@link #THING_TYPE_ENERGY_MONITORING}).
+     */
+    public static final ThingTypeUID THING_TYPE_ENERGY_MONITORING_EHEATER = new ThingTypeUID(BINDING_ID,
+            "energy-monitoring-eheater");
     public static final ThingTypeUID THING_TYPE_AC_UNIT = new ThingTypeUID(BINDING_ID, "ac-unit");
     public static final ThingTypeUID THING_TYPE_WATER_SOFTENER = new ThingTypeUID(BINDING_ID, "water-softener");
 
@@ -124,10 +135,20 @@ public class BoschThermotechnologyBindingConstants {
     public static final String CHANNEL_ZONE_AVERAGE_CURRENT_TEMPERATURE = "average-current-temperature";
     public static final String CHANNEL_ZONE_CHILD_LOCK = "child-lock";
 
-    // Channel ids - energy-monitoring
+    // Channel ids - energy-monitoring (boiler systems only, see ADR-010)
     public static final String CHANNEL_ENERGY_ACTUAL_CH_POWER = "actual-ch-power";
     public static final String CHANNEL_ENERGY_ACTUAL_DHW_POWER = "actual-dhw-power";
     public static final String CHANNEL_ENERGY_TOTAL_CONSUMED_ENERGY = "total-consumed-energy";
+
+    // Channel ids - energy-monitoring-compressor (heat-pump systems only, see ADR-010)
+    public static final String CHANNEL_ENERGY_COMPRESSOR_CH_POWER = "compressor-ch-power";
+    public static final String CHANNEL_ENERGY_COMPRESSOR_DHW_POWER = "compressor-dhw-power";
+    public static final String CHANNEL_ENERGY_COMPRESSOR_TOTAL_POWER = "compressor-total-power";
+
+    // Channel ids - energy-monitoring-eheater (heat-pump systems only, see ADR-010)
+    public static final String CHANNEL_ENERGY_EHEATER_CH_POWER = "eheater-ch-power";
+    public static final String CHANNEL_ENERGY_EHEATER_DHW_POWER = "eheater-dhw-power";
+    public static final String CHANNEL_ENERGY_EHEATER_TOTAL_POWER = "eheater-total-power";
 
     // Channel ids - ac-unit
     public static final String CHANNEL_AC_OPERATION_MODE = "operation-mode";
@@ -155,6 +176,13 @@ public class BoschThermotechnologyBindingConstants {
      * {@code thing-types.xml} carries a TODO noting this where the exact value shape matters.
      */
     public static final class ResourcePaths {
+
+        // System-type detection (ADR-010): probed once per gateway with a heating/DHW circuit, to
+        // decide between energy-monitoring (boiler) and energy-monitoring-compressor/-eheater
+        // (heat pump). SYSTEM_TYPE is tried first; HEAT_SOURCE_TYPE is the fallback if it is
+        // absent (404) or unrecognized - see SystemTypeDetector.
+        public static final String SYSTEM_TYPE = "/system/type";
+        public static final String HEAT_SOURCE_TYPE = "/heatSources/hs1/type";
 
         // Gateway system (flat, one instance per gateway)
         public static final String OUTDOOR_TEMPERATURE = "/system/sensors/temperatures/outdoor_t1";
@@ -229,10 +257,24 @@ public class BoschThermotechnologyBindingConstants {
         public static final String ZONE_AVERAGE_CURRENT_TEMPERATURE_TEMPLATE = "/zones/zone%s/averageCurrentTemperature";
         public static final String ZONE_CHILD_LOCK_TEMPLATE = "/zones/zone%s/childLock";
 
-        // Energy monitoring - see the time-series TODO on the corresponding channel types
+        // Energy monitoring - boiler systems only (ADR-010); see the time-series TODO on the
+        // corresponding channel types
         public static final String ENERGY_ACTUAL_CH_POWER = "/recordings/heatSources/actualCHPower";
         public static final String ENERGY_ACTUAL_DHW_POWER = "/recordings/heatSources/actualDHWPower";
         public static final String ENERGY_TOTAL_CONSUMED_ENERGY = "/recordings/heatSources/total/energyMonitoring/consumedEnergy";
+
+        // Energy monitoring - heat-pump systems only (ADR-010), compressor. Confirmed against the
+        // MyBuderus app's ConnectKeyResourcesProvider (K30/K40 gateways), not yet against a live
+        // gateway - same time-series caveat as the boiler paths above.
+        public static final String ENERGY_COMPRESSOR_CH_POWER = "/recordings/heatSources/emon/ch/compressor";
+        public static final String ENERGY_COMPRESSOR_DHW_POWER = "/recordings/heatSources/emon/dhw/compressor";
+        public static final String ENERGY_COMPRESSOR_TOTAL_POWER = "/recordings/heatSources/emon/total/compressor";
+
+        // Energy monitoring - heat-pump systems only (ADR-010), electric backup heater. Same
+        // provenance/caveat as the compressor paths above.
+        public static final String ENERGY_EHEATER_CH_POWER = "/recordings/heatSources/emon/ch/eheater";
+        public static final String ENERGY_EHEATER_DHW_POWER = "/recordings/heatSources/emon/dhw/eheater";
+        public static final String ENERGY_EHEATER_TOTAL_POWER = "/recordings/heatSources/emon/total/eheater";
 
         // AC unit (RAC): probed for existence via AC_STANDARD_FUNCTIONS by ChildThingDiscoveryService
         public static final String AC_STANDARD_FUNCTIONS = "/airConditioning/standardFunctions";

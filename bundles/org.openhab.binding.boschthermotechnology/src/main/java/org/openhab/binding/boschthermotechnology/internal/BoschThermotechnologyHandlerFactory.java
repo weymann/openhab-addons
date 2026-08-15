@@ -28,6 +28,8 @@ import org.openhab.binding.boschthermotechnology.internal.discovery.ChildThingDi
 import org.openhab.binding.boschthermotechnology.internal.discovery.GatewayDiscoveryService;
 import org.openhab.binding.boschthermotechnology.internal.handler.AcUnitHandler;
 import org.openhab.binding.boschthermotechnology.internal.handler.AccountBridgeHandler;
+import org.openhab.binding.boschthermotechnology.internal.handler.EnergyMonitoringCompressorHandler;
+import org.openhab.binding.boschthermotechnology.internal.handler.EnergyMonitoringEHeaterHandler;
 import org.openhab.binding.boschthermotechnology.internal.handler.EnergyMonitoringHandler;
 import org.openhab.binding.boschthermotechnology.internal.handler.GatewayHandler;
 import org.openhab.binding.boschthermotechnology.internal.handler.HeatpumpHandler;
@@ -59,9 +61,11 @@ import com.google.gson.Gson;
  * registers/unregisters their discovery services: {@link AccountBridgeHandler} plus a
  * {@link GatewayDiscoveryService} per account bridge (unchanged, ADR-004), and - since
  * ADR-005/ADR-006 - {@link GatewayHandler} plus a {@link ChildThingDiscoveryService} per gateway
- * bridge, and the eight plain child handlers ({@link HeatpumpHandler}, {@link PvHandler},
+ * bridge, and the ten plain child handlers ({@link HeatpumpHandler}, {@link PvHandler},
  * {@link PoolHandler}, {@link VentilationZoneHandler}, {@link ZoneThermostatHandler},
- * {@link EnergyMonitoringHandler}, {@link AcUnitHandler}, {@link WaterSoftenerHandler}).
+ * {@link EnergyMonitoringHandler}, {@link EnergyMonitoringCompressorHandler},
+ * {@link EnergyMonitoringEHeaterHandler}, {@link AcUnitHandler}, {@link WaterSoftenerHandler}) -
+ * the last two energy-monitoring handlers added by ADR-010, proposed only for heat-pump systems.
  *
  * <p>
  * Uses constructor-based {@code @Reference}/{@code @Activate} injection. Confirmed to work against
@@ -79,7 +83,8 @@ public class BoschThermotechnologyHandlerFactory extends BaseThingHandlerFactory
 
     private static final Set<ThingTypeUID> SUPPORTED_THING_TYPES_UIDS = Set.of(THING_TYPE_ACCOUNT, THING_TYPE_GATEWAY,
             THING_TYPE_HEATPUMP, THING_TYPE_PV, THING_TYPE_POOL, THING_TYPE_VENTILATION_ZONE,
-            THING_TYPE_ZONE_THERMOSTAT, THING_TYPE_ENERGY_MONITORING, THING_TYPE_AC_UNIT, THING_TYPE_WATER_SOFTENER);
+            THING_TYPE_ZONE_THERMOSTAT, THING_TYPE_ENERGY_MONITORING, THING_TYPE_ENERGY_MONITORING_COMPRESSOR,
+            THING_TYPE_ENERGY_MONITORING_EHEATER, THING_TYPE_AC_UNIT, THING_TYPE_WATER_SOFTENER);
 
     private final HttpClientFactory httpClientFactory;
     private final StorageService storageService;
@@ -150,6 +155,12 @@ public class BoschThermotechnologyHandlerFactory extends BaseThingHandlerFactory
         }
         if (THING_TYPE_ENERGY_MONITORING.equals(thingTypeUID)) {
             return new EnergyMonitoringHandler(thing);
+        }
+        if (THING_TYPE_ENERGY_MONITORING_COMPRESSOR.equals(thingTypeUID)) {
+            return new EnergyMonitoringCompressorHandler(thing);
+        }
+        if (THING_TYPE_ENERGY_MONITORING_EHEATER.equals(thingTypeUID)) {
+            return new EnergyMonitoringEHeaterHandler(thing);
         }
         if (THING_TYPE_AC_UNIT.equals(thingTypeUID)) {
             return new AcUnitHandler(thing);

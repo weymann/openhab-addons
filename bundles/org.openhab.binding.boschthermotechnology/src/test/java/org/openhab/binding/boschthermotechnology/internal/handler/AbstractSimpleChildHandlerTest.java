@@ -41,13 +41,15 @@ import org.openhab.core.thing.binding.builder.ThingBuilder;
 import com.google.gson.JsonPrimitive;
 
 /**
- * Shared happy-path / error-path test skeleton for the six simple child handlers that all follow
- * the exact same {@code initialize()} shape (validate {@code gatewayId} -> resolve
+ * Shared happy-path / error-path test skeleton for the simple child handlers that all follow the
+ * exact same {@code initialize()} shape (validate {@code gatewayId} -> resolve
  * {@code GatewayHandler} bridge -> build a fixed {@link java.util.List} of
  * {@link org.openhab.binding.boschthermotechnology.internal.handler.support.ChannelResourceBinding}
  * -> start {@link org.openhab.binding.boschthermotechnology.internal.handler.support.ResourcePollingSupport}):
  * {@link PvHandler}, {@link PoolHandler}, {@link VentilationZoneHandler},
- * {@link ZoneThermostatHandler}, {@link EnergyMonitoringHandler}, {@link AcUnitHandler}.
+ * {@link ZoneThermostatHandler}, {@link EnergyMonitoringHandler},
+ * {@link EnergyMonitoringCompressorHandler}, {@link EnergyMonitoringEHeaterHandler} (the latter
+ * two added by ADR-010), {@link AcUnitHandler}.
  *
  * <p>
  * Factored out per {@code rules/testing-rules.md}'s guidance to avoid copy-pasted near-identical

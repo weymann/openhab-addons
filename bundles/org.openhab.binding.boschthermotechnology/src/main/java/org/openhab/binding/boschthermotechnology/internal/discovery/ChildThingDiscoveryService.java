@@ -24,6 +24,8 @@ import static org.openhab.binding.boschthermotechnology.internal.BoschThermotech
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.ZONES_LIST;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_AC_UNIT;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_ENERGY_MONITORING;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_ENERGY_MONITORING_COMPRESSOR;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_ENERGY_MONITORING_EHEATER;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_HEATPUMP;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_POOL;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_PV;
@@ -56,13 +58,21 @@ import org.slf4j.LoggerFactory;
  *
  * <p>
  * The discovery signal per child thing-type is documented in ADR-006:
- * {@code heatingCircuits}/{@code dhwCircuits} list reads for {@code heatpump} (and, alongside it,
- * {@code energy-monitoring}, which needs no probe of its own since it depends on the same heat
- * source existing); {@code pv/list}/{@code solarCircuits} for {@code pv}; existence probes
- * ({@code tryGetResource}, treating HTTP 404 as absence) for {@code pool}, {@code ventilation-zone}
- * and {@code ac-unit}; and the {@code zones/list} list read for one {@code zone-thermostat} thing
- * per entry. {@code water-softener} is intentionally not probed here yet - its resource path is
- * unconfirmed, see the thing-type description in {@code thing-types.xml} and the ADR-006 TODO.
+ * {@code heatingCircuits}/{@code dhwCircuits} list reads for {@code heatpump};
+ * {@code pv/list}/{@code solarCircuits} for {@code pv}; existence probes ({@code tryGetResource},
+ * treating HTTP 404 as absence) for {@code pool}, {@code ventilation-zone} and {@code ac-unit};
+ * and the {@code zones/list} list read for one {@code zone-thermostat} thing per entry.
+ * {@code water-softener} is intentionally not probed here yet - its resource path is unconfirmed,
+ * see the thing-type description in {@code thing-types.xml} and the ADR-006 TODO.
+ *
+ * <p>
+ * {@code energy-monitoring}, {@code energy-monitoring-compressor} and
+ * {@code energy-monitoring-eheater} are <b>not</b> proposed unconditionally alongside
+ * {@code heatpump} - see ADR-010. A gateway with a heating/DHW circuit has its {@link SystemType}
+ * determined by {@link SystemTypeDetector} first: {@code energy-monitoring} is proposed only for
+ * boiler systems, both {@code energy-monitoring-compressor} and {@code energy-monitoring-eheater}
+ * only for heat-pump systems, and none of the three for a system type that could not be
+ * determined (fail-closed).
  *
  * @author Bernd Weymann - Initial contribution
  */
@@ -73,10 +83,12 @@ public class ChildThingDiscoveryService extends AbstractDiscoveryService {
 
     private final Logger logger = LoggerFactory.getLogger(ChildThingDiscoveryService.class);
     private final GatewayHandler gatewayHandler;
+    private final SystemTypeDetector systemTypeDetector = new SystemTypeDetector();
 
     public ChildThingDiscoveryService(GatewayHandler gatewayHandler) {
         super(Set.of(THING_TYPE_HEATPUMP, THING_TYPE_PV, THING_TYPE_POOL, THING_TYPE_VENTILATION_ZONE,
-                THING_TYPE_ZONE_THERMOSTAT, THING_TYPE_ENERGY_MONITORING, THING_TYPE_AC_UNIT), TIMEOUT_SECONDS, false);
+                THING_TYPE_ZONE_THERMOSTAT, THING_TYPE_ENERGY_MONITORING, THING_TYPE_ENERGY_MONITORING_COMPRESSOR,
+                THING_TYPE_ENERGY_MONITORING_EHEATER, THING_TYPE_AC_UNIT), TIMEOUT_SECONDS, false);
         this.gatewayHandler = gatewayHandler;
     }
 
@@ -97,7 +109,24 @@ public class ChildThingDiscoveryService extends AbstractDiscoveryService {
                     || !apiClient.listResourceIds(accessToken, gatewayId, DHW_CIRCUITS_LIST).isEmpty();
             if (hasHeatpump) {
                 proposeSingletonChild(bridgeUID, gatewayId, THING_TYPE_HEATPUMP, "Heat Pump");
-                proposeSingletonChild(bridgeUID, gatewayId, THING_TYPE_ENERGY_MONITORING, "Energy Monitoring");
+
+                // ADR-010: energy-monitoring's resource family differs between boiler and
+                // heat-pump systems - propose only the thing-type(s) matching this gateway's
+                // actual system type, nothing if it could not be determined (fail-closed).
+                SystemType systemType = systemTypeDetector.detect(apiClient, accessToken, gatewayId);
+                switch (systemType) {
+                    case BOILER ->
+                        proposeSingletonChild(bridgeUID, gatewayId, THING_TYPE_ENERGY_MONITORING, "Energy Monitoring");
+                    case HEAT_PUMP -> {
+                        proposeSingletonChild(bridgeUID, gatewayId, THING_TYPE_ENERGY_MONITORING_COMPRESSOR,
+                                "Energy Monitoring (Compressor)");
+                        proposeSingletonChild(bridgeUID, gatewayId, THING_TYPE_ENERGY_MONITORING_EHEATER,
+                                "Energy Monitoring (Electric Heater)");
+                    }
+                    case UNKNOWN -> logger.debug(
+                            "Gateway {} system type could not be determined - not proposing any energy-monitoring thing",
+                            gatewayId);
+                }
             }
 
             boolean hasPv = !apiClient.listResourceIds(accessToken, gatewayId, PV_LIST).isEmpty()
