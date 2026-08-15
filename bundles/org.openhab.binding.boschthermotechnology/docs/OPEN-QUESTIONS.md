@@ -43,6 +43,31 @@ Everything below needs a `TRACE`-level log excerpt (`org.openhab.binding.boschth
 - **`heat-source-working-time-total-system`** (`GET resource/heatSources/workingTime/totalSystem`) - unit assumed to be hours, unconfirmed. Source: `thing-types.xml` channel-type `heat-source-working-time-total-system`.
 - **`recordings/*`** (e.g. `GET resource/recordings/heatSources/actualCHPower`) - unconfirmed whether this returns a single scalar or a `YRecording`-style time series (per `myapp-api-analysis.md`). Currently `EnergyMonitoringHandler` treats all `recordings/*` channels as scalars. Source: `EnergyMonitoringHandler.java` class Javadoc, `thing-types.xml` channel-type `energy-actual-ch-power` (and siblings).
 
+### Energy monitoring system-type detection and heat-pump resource paths (ADR-010)
+
+- **`compressor-ch-power`/`compressor-dhw-power`/`compressor-total-power`** (e.g. `GET
+  resource/recordings/heatSources/emon/ch/compressor`) and **`eheater-ch-power`/
+  `eheater-dhw-power`/`eheater-total-power`** (analogous `emon/*/eheater` paths) - same
+  scalar-vs-time-series uncertainty as the boiler `recordings/*` item above, not yet captured
+  against a live gateway. Source: `EnergyMonitoringCompressorHandler.java`/
+  `EnergyMonitoringEHeaterHandler.java` class Javadoc, `thing-types.xml` channel-types
+  `energy-compressor-*`/`energy-eheater-*`.
+- **`/system/type` and `/heatSources/hs1/type` literal values** - the strings
+  `SystemTypeDetector` matches (`"boiler"`, `"heatpump_single"`, `"heatpump_cascade"`,
+  `"Heatpump"`, `"OilBoiler"`, `"GasBoiler"`, `"unknownBoiler"`) were taken from decompiling the
+  MyBuderus app's Kotlin source, not confirmed against any live gateway response. If a real K30/
+  K40 gateway returns something these switch statements don't recognize, system-type detection
+  silently falls through to `UNKNOWN` (fail-closed, ADR-010) instead of gating correctly - worth
+  checking a live `TRACE` capture of both resources against an actual boiler and an actual
+  heat-pump gateway. Source: `SystemTypeDetector.java`, ADR-010.
+- **Whether the existing `energy-monitoring` (boiler) paths work on a K30/K40 boiler at all** -
+  `actualCHPower`/`actualDHWPower`/`total/energyMonitoring/consumedEnergy` were only ever
+  confirmed against an EMS2/Icom-family gateway (see the item above), not a K30/K40 (ConnectKey)
+  one. ADR-010 narrows _when_ these paths are polled (boiler systems only) but does not itself
+  verify they are reachable/correct for a K30/K40 boiler - no boiler gateway trace has been
+  captured in this project yet. Source: `docs/changes/energy-monitoring-system-type-gating/
+  proposal.md` Open Questions, ADR-010 Consequences.
+
 ### System-level modes
 
 - **`season-optimizer-mode`** (`GET resource/system/seasonOptimizer/mode`) - exact enumeration of allowed values unconfirmed. Source: `thing-types.xml` channel-type `season-optimizer-mode`.
