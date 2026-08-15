@@ -70,7 +70,7 @@ public class PointTApiClient {
     /**
      * Lists all gateways associated with the account behind the given access token.
      *
-     * @throws PointTAuthException if the token is rejected (HTTP 401/403)
+     * @throws PointTAuthException if the token is rejected (HTTP 401) - see ADR-009
      * @throws PointTApiException on any other communication or parsing failure
      */
     public List<GatewayDto> listGateways(String accessToken) throws PointTApiException {
@@ -87,7 +87,7 @@ public class PointTApiClient {
     /**
      * Reads a single resource of a gateway.
      *
-     * @throws PointTAuthException if the token is rejected (HTTP 401/403)
+     * @throws PointTAuthException if the token is rejected (HTTP 401) - see ADR-009
      * @throws PointTApiException on any other communication or parsing failure
      */
     public ResourceDto getResource(String accessToken, String gatewayId, String path) throws PointTApiException {
@@ -109,7 +109,7 @@ public class PointTApiClient {
      * endpoint (pool, ventilation zone, AC unit, water softener - see ADR-006).
      *
      * @return an empty {@link Optional} if the gateway responded with HTTP 404 for this path
-     * @throws PointTAuthException if the token is rejected (HTTP 401/403)
+     * @throws PointTAuthException if the token is rejected (HTTP 401) - see ADR-009
      * @throws PointTApiException on any other communication or parsing failure - callers must not
      *             treat this as "resource absent", only a genuine 404 means that
      */
@@ -136,7 +136,7 @@ public class PointTApiClient {
      *
      * @return the discovered ids, or an empty list if the gateway responded with HTTP 404 for this
      *         path (list-style resources that genuinely do not apply to this gateway)
-     * @throws PointTAuthException if the token is rejected (HTTP 401/403)
+     * @throws PointTAuthException if the token is rejected (HTTP 401) - see ADR-009
      * @throws PointTApiException on any other communication or parsing failure
      */
     public List<String> listResourceIds(String accessToken, String gatewayId, String listPath)
@@ -190,7 +190,7 @@ public class PointTApiClient {
      * first attempts the short {@code {"value": ...}} payload, and falls back to sending the full
      * resource object ({@code id}, {@code type}, {@code writeable}, {@code value}) if that is rejected.
      *
-     * @throws PointTAuthException if the token is rejected (HTTP 401/403)
+     * @throws PointTAuthException if the token is rejected (HTTP 401) - see ADR-009
      * @throws PointTApiException on any other communication or parsing failure, including when both
      *             payload variants are rejected
      */
@@ -259,7 +259,12 @@ public class PointTApiClient {
         String body = response.getContentAsString();
         logger.trace("<-- {} {} HTTP {} body={}", request.getMethod(), request.getURI(), status, body);
 
-        if (status == HttpStatus.UNAUTHORIZED_401 || status == HttpStatus.FORBIDDEN_403) {
+        // ADR-009: only HTTP 401 means the access token itself was rejected. A 403 is treated as a
+        // resource-specific failure (e.g. a permission/scope gap for one particular resource, as
+        // observed live for energy-monitoring's recordings/heatSources/actualCHPower) and falls
+        // through to the generic non-2xx handling below instead - it must not invalidate a token
+        // that may well still be valid for every other call.
+        if (status == HttpStatus.UNAUTHORIZED_401) {
             throw new PointTAuthException("PointT API rejected the access token (HTTP " + status + ")");
         }
         if (!HttpStatus.isSuccess(status)) {

@@ -40,6 +40,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTApiClient;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTApiException;
+import org.openhab.binding.boschthermotechnology.internal.api.PointTAuthException;
 import org.openhab.binding.boschthermotechnology.internal.dto.ResourceDto;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ResourceValue;
 import org.openhab.binding.boschthermotechnology.internal.mock.CallbackMock;
@@ -157,6 +158,26 @@ class HeatpumpHandlerTest {
         // Assert
         callback.waitForStatus(ThingStatus.OFFLINE);
         verify(apiClient, times(1)).listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST));
+        assertTrue(handler.getThing().getChannels().isEmpty(),
+                "A partial circuit-discovery result must not build any channels");
+    }
+
+    @Test
+    void whenHeatingCircuitsFailsWithRejectedAccessTokenThenDhwCircuitsIsStillAttempted() throws Exception {
+        // Arrange - ADR-009 "HTTP 401 vs. 403 Classification": an access-token rejection (HTTP
+        // 401) on heatingCircuits no longer aborts discovery immediately either - dhwCircuits is
+        // still attempted, mirroring how a plain PointTApiException is already isolated (ADR-006).
+        when(apiClient.listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST)))
+                .thenThrow(new PointTAuthException("token rejected"));
+        when(apiClient.listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST))).thenReturn(List.of("dhw1"));
+
+        // Act
+        handler.initialize();
+
+        // Assert
+        callback.waitForStatus(ThingStatus.OFFLINE);
+        verify(apiClient, times(1)).listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST));
+        verify(gatewayHandler).invalidateAccessToken();
         assertTrue(handler.getThing().getChannels().isEmpty(),
                 "A partial circuit-discovery result must not build any channels");
     }

@@ -16,7 +16,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -48,8 +47,11 @@ import com.google.gson.JsonPrimitive;
  * ADR-006 "Poll-cycle resilience" decision this class implements. A {@link PointTApiException} on
  * one bound resource must not prevent the others from being polled, must set only that resource's
  * channel to {@link UnDefType#UNDEF}, and must only push the Thing {@code OFFLINE} once every
- * binding in the cycle has failed; a {@link PointTAuthException} is the one failure that still
- * aborts the remaining bindings immediately (see {@code docs/changes/resilient-resource-polling/}).
+ * binding in the cycle has failed. Per ADR-009 "HTTP 401 vs. 403 Classification",
+ * {@link PointTAuthException} (HTTP 401) gets the exact same isolation - it still invalidates the
+ * access token, but no longer aborts the remaining bindings either (see
+ * {@code docs/changes/resilient-resource-polling/} and
+ * {@code docs/changes/per-resource-auth-error-isolation/}).
  *
  * <p>
  * {@code @SuppressWarnings("null")}: Mockito is not designed with null type annotations in mind,
@@ -188,20 +190,44 @@ class ResourcePollingSupportTest {
     }
 
     @Test
-    void whenAccessTokenRejectedMidCycleThenRemainingBindingsAreNotAttempted() throws Exception {
-        // Arrange - the first binding's fetch rejects the token; the second must never be called
+    void whenAccessTokenRejectedMidCycleThenRemainingBindingsAreStillAttempted() throws Exception {
+        // Arrange - ADR-009: an HTTP 401 (PointTAuthException) on one binding no longer aborts the
+        // cycle - the regression this guards against is the 2026-08-15 energy-monitoring incident,
+        // where a 403 on the first bound resource (misclassified as an auth failure before ADR-009)
+        // prevented two other, possibly-working resources from ever being attempted.
         when(apiClient.getResource(any(), any(), eq(PATH_A))).thenThrow(new PointTAuthException("token rejected"));
+        when(apiClient.getResource(any(), any(), eq(PATH_B)))
+                .thenReturn(new ResourceDto("b", "stringValue", 0, new JsonPrimitive("valueB")));
 
         // Act
         support.poll();
 
-        // Assert - only the OFFLINE status update from the aborted cycle, no channel states at all
-        assertEquals(0, states.size());
+        // Assert - the rejected binding's channel goes UNDEF, the other is still attempted and
+        // updated normally, and the token is invalidated despite the cycle continuing
+        assertEquals(UnDefType.UNDEF, states.get(CHANNEL_A));
+        assertEquals(new StringType("valueB"), states.get(CHANNEL_B));
+        verify(apiClient).getResource(any(), any(), eq(PATH_B));
+        verify(accessProvider).invalidateAccessToken();
+
+        // Assert - at least one binding succeeded, so the Thing still goes ONLINE
+        assertEquals(1, statusUpdates.size());
+        assertEquals(ThingStatus.ONLINE, statusUpdates.get(0).status());
+    }
+
+    @Test
+    void whenEveryBindingFailsWithRejectedAccessTokenThenThingGoesOfflineWithCommunicationError() throws Exception {
+        // Arrange
+        when(apiClient.getResource(any(), any(), eq(PATH_A))).thenThrow(new PointTAuthException("token rejected"));
+        when(apiClient.getResource(any(), any(), eq(PATH_B))).thenThrow(new PointTAuthException("token rejected"));
+
+        // Act
+        support.poll();
+
+        // Assert
+        assertEquals(UnDefType.UNDEF, states.get(CHANNEL_A));
+        assertEquals(UnDefType.UNDEF, states.get(CHANNEL_B));
         assertEquals(1, statusUpdates.size());
         assertEquals(ThingStatus.OFFLINE, statusUpdates.get(0).status());
         assertEquals(ThingStatusDetail.COMMUNICATION_ERROR, statusUpdates.get(0).detail());
-
-        verify(apiClient, never()).getResource(any(), any(), eq(PATH_B));
-        verify(accessProvider).invalidateAccessToken();
     }
 }

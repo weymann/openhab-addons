@@ -195,10 +195,14 @@ public class HeatpumpHandler extends BaseThingHandler {
         try {
             heatingCircuitIds = apiClient.listResourceIds(accessToken, config.gatewayId, HEATING_CIRCUITS_LIST);
         } catch (PointTAuthException e) {
+            // ADR-009: an access-token rejection (HTTP 401) no longer aborts this discovery attempt
+            // immediately - the dhwCircuits call below is still attempted, isolated exactly like a
+            // plain PointTApiException already was (ADR-006 "Heatpump circuit discovery resilience").
             gatewayHandler.invalidateAccessToken();
-            logger.debug("Access token rejected while discovering heating circuits: {}", e.getMessage());
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
-            return;
+            logger.debug("Access token rejected while discovering heating circuits, will still attempt DHW "
+                    + "circuits: {}", e.getMessage());
+            discoveryFailed = true;
+            lastFailureMessage = e.getMessage();
         } catch (PointTApiException e) {
             logger.debug("Could not discover heating circuits for gateway {}, will retry: {}", config.gatewayId,
                     e.getMessage());
@@ -211,8 +215,8 @@ public class HeatpumpHandler extends BaseThingHandler {
         } catch (PointTAuthException e) {
             gatewayHandler.invalidateAccessToken();
             logger.debug("Access token rejected while discovering DHW circuits: {}", e.getMessage());
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
-            return;
+            discoveryFailed = true;
+            lastFailureMessage = e.getMessage();
         } catch (PointTApiException e) {
             logger.debug("Could not discover DHW circuits for gateway {}, will retry: {}", config.gatewayId,
                     e.getMessage());

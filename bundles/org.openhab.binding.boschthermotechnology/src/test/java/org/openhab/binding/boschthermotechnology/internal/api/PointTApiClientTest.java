@@ -13,6 +13,7 @@
 package org.openhab.binding.boschthermotechnology.internal.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -169,6 +170,23 @@ class PointTApiClientTest {
 
         // Act + Assert
         assertThrows(PointTAuthException.class, () -> client.getResource(ACCESS_TOKEN, GATEWAY_ID, PATH));
+    }
+
+    @Test
+    void whenGetResourceReceives403ThenThrowsPlainApiExceptionNotAuthException() throws Exception {
+        // Arrange - ADR-009: HTTP 403 is a resource-specific failure (observed live as a
+        // permission gap on one particular resource), not an access-token rejection, so it must
+        // NOT throw PointTAuthException the way HTTP 401 does.
+        stubResponse(HttpStatus.FORBIDDEN_403, "");
+
+        // Act
+        PointTApiException thrown = assertThrows(PointTApiException.class,
+                () -> client.getResource(ACCESS_TOKEN, GATEWAY_ID, PATH));
+
+        // Assert
+        assertFalse(thrown instanceof PointTAuthException,
+                "HTTP 403 must not be classified as an access-token rejection - see ADR-009");
+        assertEquals(HttpStatus.FORBIDDEN_403, thrown.getHttpStatus());
     }
 
     @Test

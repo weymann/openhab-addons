@@ -115,9 +115,20 @@ public class ResourcePollingSupport {
      * succeeded, and only goes {@code OFFLINE}/{@code COMMUNICATION_ERROR} if every binding failed.
      * This mirrors the reference implementation's {@code BuderusDataUpdateCoordinator}, which
      * fetches each resource in its own try/except and only fails the whole update once none of
-     * them could be fetched. A {@link PointTAuthException} is the one failure that still aborts the
-     * remaining bindings immediately, without attempting them - a rejected token fails every
-     * subsequent call the same way, so nothing is gained from attempting them individually.
+     * them could be fetched.
+     *
+     * <p>
+     * ADR-009 "HTTP 401 vs. 403 Classification": a {@link PointTAuthException} (HTTP 401) gets the
+     * exact same per-binding isolation - it no longer aborts the remaining bindings either. It
+     * still invalidates the access token (a 401 means the token really is dead), but the loop keeps
+     * going, exactly like a plain {@link PointTApiException} does. This replaces the old behavior
+     * where any access-token rejection aborted the whole cycle immediately - correct for a token
+     * that really was dead, but wrong for the live incident (2026-08-15) that motivated ADR-009: an
+     * HTTP 403 on one resource turned out to be a permission gap specific to that resource, not a
+     * dead token, yet it aborted the other two bound resources on that Thing unnecessarily. HTTP
+     * 403 is no longer classified as {@link PointTAuthException} at all as of ADR-009 - see
+     * {@link PointTApiClient#getResource} - so it already falls into the plain
+     * {@link PointTApiException} branch below without any special-casing here.
      *
      * <p>
      * {@code @SuppressWarnings("null")}: {@code binding.stateReader().apply(...)} triggers an
@@ -163,10 +174,14 @@ public class ResourcePollingSupport {
                         : binding.stateReader().apply(new ResourceValue(type == null ? "" : type, value)));
                 succeeded++;
             } catch (PointTAuthException e) {
+                // ADR-009: HTTP 401 (the only status that still reaches this catch - see the class
+                // Javadoc above) still invalidates the token, but no longer aborts the remaining
+                // bindings in this cycle; isolated exactly like the PointTApiException branch below.
                 accessProvider.invalidateAccessToken();
-                logger.debug("Access token rejected during poll: {}", e.getMessage());
-                statusUpdater.updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
-                return;
+                logger.debug("Access token rejected for {}, will retry after refresh: {}", binding.resourcePath(),
+                        e.getMessage());
+                stateUpdater.accept(binding.channelId(), UnDefType.UNDEF);
+                lastFailureMessage = e.getMessage();
             } catch (PointTApiException e) {
                 logger.debug("Poll failed for {}: {}", binding.resourcePath(), e.getMessage());
                 stateUpdater.accept(binding.channelId(), UnDefType.UNDEF);
