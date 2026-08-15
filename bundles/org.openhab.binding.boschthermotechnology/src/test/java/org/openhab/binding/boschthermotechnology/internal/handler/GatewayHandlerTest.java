@@ -96,7 +96,7 @@ class GatewayHandlerTest {
     void whenAllSystemResourcesResolveThenThingGoesOnline() throws Exception {
         // Arrange
         when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new ResourceDto("x", "Float", 0, new JsonPrimitive(12.3)));
+                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(12.3)));
 
         // Act
         handler.initialize();
@@ -125,7 +125,7 @@ class GatewayHandlerTest {
         // discovery scan it triggers - this is the exact live failure mode that motivated that
         // decision (a transient 504 on outdoor_t1 previously kept the whole bridge OFFLINE forever).
         when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new ResourceDto("x", "Float", 0, new JsonPrimitive(12.3)));
+                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(12.3)));
         when(apiClient.getResource(any(), any(), eq(OUTDOOR_TEMPERATURE)))
                 .thenThrow(new PointTApiException("Gateway Timeout", HttpStatus.GATEWAY_TIMEOUT_504));
 

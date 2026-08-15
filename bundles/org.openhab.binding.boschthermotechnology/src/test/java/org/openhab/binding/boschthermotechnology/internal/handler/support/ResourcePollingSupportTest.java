@@ -103,9 +103,9 @@ class ResourcePollingSupportTest {
     void whenAllBindingsSucceedThenAllChannelsUpdatedAndThingOnline() throws Exception {
         // Arrange
         when(apiClient.getResource(any(), any(), eq(PATH_A)))
-                .thenReturn(new ResourceDto("a", "String", 0, new JsonPrimitive("valueA")));
+                .thenReturn(new ResourceDto("a", "stringValue", 0, new JsonPrimitive("valueA")));
         when(apiClient.getResource(any(), any(), eq(PATH_B)))
-                .thenReturn(new ResourceDto("b", "String", 0, new JsonPrimitive("valueB")));
+                .thenReturn(new ResourceDto("b", "stringValue", 0, new JsonPrimitive("valueB")));
 
         // Act
         support.poll();
@@ -123,7 +123,7 @@ class ResourcePollingSupportTest {
         when(apiClient.getResource(any(), any(), eq(PATH_A)))
                 .thenThrow(new PointTApiException("Gateway Timeout", HttpStatus.GATEWAY_TIMEOUT_504));
         when(apiClient.getResource(any(), any(), eq(PATH_B)))
-                .thenReturn(new ResourceDto("b", "String", 0, new JsonPrimitive("valueB")));
+                .thenReturn(new ResourceDto("b", "stringValue", 0, new JsonPrimitive("valueB")));
 
         // Act
         support.poll();
@@ -154,6 +154,37 @@ class ResourcePollingSupportTest {
         assertEquals(1, statusUpdates.size());
         assertEquals(ThingStatus.OFFLINE, statusUpdates.get(0).status());
         assertEquals(ThingStatusDetail.COMMUNICATION_ERROR, statusUpdates.get(0).detail());
+    }
+
+    @Test
+    void whenStateReaderThrowsRuntimeExceptionThenOthersStillPolledAndThingStaysOnline() throws Exception {
+        // Arrange - regression test for the dhwCircuits/{id}/charge incident (2026-08-15): a
+        // buggy stateReader (e.g. StateMappers.onOff() on an unexpected value type) must not kill
+        // the whole poll cycle. TODO ($Release): once every stateReader() in every handler's
+        // bindings is confirmed to only throw PointTApiException/PointTAuthException, this test
+        // - and the RuntimeException catch in poll() it exercises - should be removed.
+        ResourcePollingSupport supportWithFaultyReader = new ResourcePollingSupport(states::put,
+                (status, detail, description) -> statusUpdates.add(new StatusUpdate(status, detail, description)),
+                accessProvider, GATEWAY_ID, List.of(ChannelResourceBinding.readOnly(CHANNEL_A, PATH_A, value -> {
+                    throw new NumberFormatException("not a number");
+                }), ChannelResourceBinding.readOnly(CHANNEL_B, PATH_B, StateMappers::rawString)));
+
+        when(apiClient.getResource(any(), any(), eq(PATH_A)))
+                .thenReturn(new ResourceDto("a", "stringValue", 0, new JsonPrimitive("stop")));
+        when(apiClient.getResource(any(), any(), eq(PATH_B)))
+                .thenReturn(new ResourceDto("b", "stringValue", 0, new JsonPrimitive("valueB")));
+
+        // Act
+        supportWithFaultyReader.poll();
+
+        // Assert - the throwing binding's channel goes UNDEF, the other is updated normally
+        assertEquals(UnDefType.UNDEF, states.get(CHANNEL_A));
+        assertEquals(new StringType("valueB"), states.get(CHANNEL_B));
+
+        // Assert - at least one binding succeeded, so the Thing still goes ONLINE instead of
+        // getting stuck at UNKNOWN forever
+        assertEquals(1, statusUpdates.size());
+        assertEquals(ThingStatus.ONLINE, statusUpdates.get(0).status());
     }
 
     @Test

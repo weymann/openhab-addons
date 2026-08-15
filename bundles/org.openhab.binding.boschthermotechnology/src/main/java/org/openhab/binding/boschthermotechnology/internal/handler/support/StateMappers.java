@@ -12,6 +12,8 @@
  */
 package org.openhab.binding.boschthermotechnology.internal.handler.support;
 
+import java.util.Set;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.OnOffType;
@@ -20,47 +22,59 @@ import org.openhab.core.library.types.StringType;
 import org.openhab.core.library.unit.SIUnits;
 import org.openhab.core.library.unit.Units;
 import org.openhab.core.types.State;
+import org.openhab.core.types.UnDefType;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.google.gson.JsonElement;
 
 /**
- * The {@link StateMappers} class collects the {@code JsonElement -> State} reader functions
+ * The {@link StateMappers} class collects the {@code ResourceValue -> State} reader functions
  * every handler's {@code ChannelResourceBinding}s are built from, factored out of the
  * {@code GatewayHandler}-only private methods that existed before ADR-006 so all nine handlers
  * (the {@code gateway} bridge and its eight children) can reuse them instead of re-implementing
  * the same conversions.
+ *
+ * <p>
+ * ADR-008 "Type-Aware Resource State Mapping": every reader here takes a {@link ResourceValue}
+ * (the resource's gateway-declared {@code type} plus its raw JSON {@code value}) rather than a bare
+ * {@link JsonElement}. Only {@link #onOff} actually branches on the declared type; the rest ignore
+ * it and keep reading the value exactly as before - the signature only changed so every reader
+ * shares one functional-interface shape on {@code ChannelResourceBinding}.
  *
  * @author Bernd Weymann - Initial contribution
  */
 @NonNullByDefault
 public final class StateMappers {
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(StateMappers.class);
+
     private StateMappers() {
         // static factory methods only
     }
 
-    public static State temperature(JsonElement value) {
-        return new QuantityType<>(value.getAsDouble(), SIUnits.CELSIUS);
+    public static State temperature(ResourceValue resource) {
+        return new QuantityType<>(resource.value().getAsDouble(), SIUnits.CELSIUS);
     }
 
-    public static State minutes(JsonElement value) {
-        return new QuantityType<>(value.getAsDouble(), Units.MINUTE);
+    public static State minutes(ResourceValue resource) {
+        return new QuantityType<>(resource.value().getAsDouble(), Units.MINUTE);
     }
 
-    public static State hours(JsonElement value) {
-        return new QuantityType<>(value.getAsDouble(), Units.HOUR);
+    public static State hours(ResourceValue resource) {
+        return new QuantityType<>(resource.value().getAsDouble(), Units.HOUR);
     }
 
-    public static State power(JsonElement value) {
-        return new QuantityType<>(value.getAsDouble(), Units.WATT);
+    public static State power(ResourceValue resource) {
+        return new QuantityType<>(resource.value().getAsDouble(), Units.WATT);
     }
 
-    public static State energy(JsonElement value) {
-        return new QuantityType<>(value.getAsDouble(), Units.KILOWATT_HOUR);
+    public static State energy(ResourceValue resource) {
+        return new QuantityType<>(resource.value().getAsDouble(), Units.KILOWATT_HOUR);
     }
 
-    public static State count(JsonElement value) {
-        return new DecimalType(value.getAsDouble());
+    public static State count(ResourceValue resource) {
+        return new DecimalType(resource.value().getAsDouble());
     }
 
     /**
@@ -68,16 +82,45 @@ public final class StateMappers {
      * resources whose exact value type is not yet confirmed against a live gateway - see the
      * corresponding channel-type TODOs in {@code thing-types.xml}.
      */
-    public static State rawString(JsonElement value) {
+    public static State rawString(ResourceValue resource) {
+        JsonElement value = resource.value();
         return new StringType(value.isJsonPrimitive() ? value.getAsString() : value.toString());
     }
 
-    public static State onOff(JsonElement value) {
+    /**
+     * Values seen so far as the "on" side of a {@code "stringValue"}-typed on/off resource - e.g.
+     * {@code dhwCircuits/dhw1/charge} reports {@code "start"}/{@code "stop"} rather than a boolean
+     * or a 0/1 number. Matched case-insensitively; anything not in this set is treated as "off".
+     */
+    private static final Set<String> ON_STRING_VALUES = Set.of("on", "start", "true");
+
+    /**
+     * Maps a resource's value to an ON/OFF channel state using its gateway-declared type (ADR-008)
+     * rather than guessing from the value's JSON shape:
+     * <ul>
+     * <li>a literal JSON boolean maps directly (fast path, independent of the declared type)</li>
+     * <li>{@code "stringValue"} maps {@link #ON_STRING_VALUES} case-insensitively</li>
+     * <li>{@code "intValue"}/{@code "floatValue"} maps zero to OFF, any other number to ON</li>
+     * <li>any other declared type is logged at {@code DEBUG} and reported as
+     * {@link UnDefType#UNDEF} rather than risking a parse failure on an unrecognized shape</li>
+     * </ul>
+     * Only {@code "stringValue"} and {@code "floatValue"} are confirmed against a live gateway
+     * trace; {@code "intValue"}/{@code "booleanValue"} are included by naming-pattern analogy and
+     * are not yet confirmed - see ADR-008's Open Questions.
+     */
+    public static State onOff(ResourceValue resource) {
+        JsonElement value = resource.value();
         if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean()) {
             return OnOffType.from(value.getAsBoolean());
         }
-        // TODO ($Dev): confirm whether the gateway actually reports these as booleans or as 0/1
-        // numbers before release - handling both defensively for now.
-        return OnOffType.from(value.getAsInt() != 0);
+        return switch (resource.type()) {
+            case "stringValue" -> OnOffType.from(ON_STRING_VALUES.contains(value.getAsString().toLowerCase()));
+            case "intValue", "floatValue" -> OnOffType.from(value.getAsInt() != 0);
+            default -> {
+                LOGGER.debug("Unrecognized resource type '{}' for on/off mapping (value={}), reporting UNDEF",
+                        resource.type(), value);
+                yield UnDefType.UNDEF;
+            }
+        };
     }
 }

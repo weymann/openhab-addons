@@ -120,11 +120,18 @@ public class ResourcePollingSupport {
      * subsequent call the same way, so nothing is gained from attempting them individually.
      *
      * <p>
-     * {@code @SuppressWarnings("null")}: {@code binding.stateReader().apply(value)} triggers an
+     * {@code @SuppressWarnings("null")}: {@code binding.stateReader().apply(...)} triggers an
      * "unsafe interpretation of method return type as @NonNull" compiler info - {@code
      * java.util.function.Function} is not designed with null type annotations in mind, so this is
      * noise, not a real null-safety issue (same rationale as the Mockito test classes, see
      * {@code rules/testing-rules.md}).
+     *
+     * <p>
+     * ADR-008 "Type-Aware Resource State Mapping": each fetched {@link ResourceDto} carries not
+     * just its raw {@code value} but the gateway's own declared {@code type} for it (e.g.
+     * {@code "stringValue"}, {@code "floatValue"}) - both are wrapped into one {@link ResourceValue}
+     * and handed to {@code binding.stateReader()}, so a reader like {@link StateMappers#onOff} can
+     * branch on the declared type instead of guessing from the value's JSON shape.
      */
     @SuppressWarnings("null")
     public void poll() {
@@ -151,8 +158,9 @@ public class ResourcePollingSupport {
             try {
                 ResourceDto resource = apiClient.getResource(accessToken, gatewayId, binding.resourcePath());
                 JsonElement value = resource.value;
-                stateUpdater.accept(binding.channelId(),
-                        value == null ? UnDefType.NULL : binding.stateReader().apply(value));
+                String type = resource.type;
+                stateUpdater.accept(binding.channelId(), value == null ? UnDefType.NULL
+                        : binding.stateReader().apply(new ResourceValue(type == null ? "" : type, value)));
                 succeeded++;
             } catch (PointTAuthException e) {
                 accessProvider.invalidateAccessToken();
@@ -161,6 +169,23 @@ public class ResourcePollingSupport {
                 return;
             } catch (PointTApiException e) {
                 logger.debug("Poll failed for {}: {}", binding.resourcePath(), e.getMessage());
+                stateUpdater.accept(binding.channelId(), UnDefType.UNDEF);
+                lastFailureMessage = e.getMessage();
+            } catch (RuntimeException e) {
+                // TODO ($Release): remove this catch once every stateReader() in every handler's
+                // bindings is confirmed to only ever throw PointTApiException/PointTAuthException.
+                // Interim safety net after the dhwCircuits/{id}/charge incident (2026-08-15): a
+                // bug in a single binding's stateReader() - e.g. StateMappers.onOff() calling
+                // value.getAsInt() on a String - threw an uncaught NumberFormatException here,
+                // which escaped poll() entirely, killed the scheduled task, and left the Thing
+                // stuck at UNKNOWN forever because ONLINE is only reported after the loop
+                // finishes. This directly contradicts the ADR-006 "Poll-cycle resilience"
+                // guarantee documented above (one binding failing must not abort the cycle), so
+                // this must go back to being an unhandled bug surface once every mapper is
+                // verified robust - swallowing arbitrary RuntimeExceptions here permanently would
+                // hide real defects instead of fixing them.
+                logger.warn("Unexpected error mapping resource {} for channel {}, marking UNDEF: {}",
+                        binding.resourcePath(), binding.channelId(), e.getMessage());
                 stateUpdater.accept(binding.channelId(), UnDefType.UNDEF);
                 lastFailureMessage = e.getMessage();
             }

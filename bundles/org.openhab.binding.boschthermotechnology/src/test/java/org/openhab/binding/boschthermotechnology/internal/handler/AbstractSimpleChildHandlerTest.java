@@ -111,7 +111,7 @@ abstract class AbstractSimpleChildHandlerTest {
         when(gatewayHandler.getApiClient()).thenReturn(apiClient);
         when(gatewayHandler.getValidAccessToken()).thenReturn("token");
         when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new ResourceDto("x", "Float", 0, new JsonPrimitive(1)));
+                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(1)));
 
         // Act
         handler.initialize();

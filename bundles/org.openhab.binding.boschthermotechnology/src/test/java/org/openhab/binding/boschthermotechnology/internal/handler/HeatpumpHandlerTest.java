@@ -41,6 +41,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTApiClient;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTApiException;
 import org.openhab.binding.boschthermotechnology.internal.dto.ResourceDto;
+import org.openhab.binding.boschthermotechnology.internal.handler.support.ResourceValue;
 import org.openhab.binding.boschthermotechnology.internal.mock.CallbackMock;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.library.types.DecimalType;
@@ -113,7 +114,7 @@ class HeatpumpHandlerTest {
         when(apiClient.listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST))).thenReturn(List.of("hc1"));
         when(apiClient.listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST))).thenReturn(List.of("dhw1"));
         when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new ResourceDto("x", "Float", 0, new JsonPrimitive(21.0)));
+                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(21.0)));
 
         // Act
         handler.initialize();
@@ -174,7 +175,7 @@ class HeatpumpHandlerTest {
                 .thenReturn(List.of("hc1"));
         when(apiClient.listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST))).thenReturn(List.of());
         when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new ResourceDto("x", "Float", 0, new JsonPrimitive(21.0)));
+                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(21.0)));
 
         // Act
         handler.initialize();
@@ -198,7 +199,7 @@ class HeatpumpHandlerTest {
         when(apiClient.listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST))).thenReturn(List.of("hc1"));
         when(apiClient.listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST))).thenReturn(List.of());
         when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new ResourceDto("x", "Float", 0, new JsonPrimitive(21.0)));
+                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(21.0)));
 
         // Act
         handler.initialize();
@@ -226,7 +227,7 @@ class HeatpumpHandlerTest {
     void dhwOperationModeCodeMapsToApiValueAndBack(int code, String apiValue) {
         // Act
         JsonElement written = handler.toDhwOperationModeJson(new DecimalType(code));
-        State read = handler.toDhwOperationModeState(new JsonPrimitive(apiValue));
+        State read = handler.toDhwOperationModeState(new ResourceValue("stringValue", new JsonPrimitive(apiValue)));
 
         // Assert
         assertEquals(apiValue, written.getAsString());
@@ -235,7 +236,8 @@ class HeatpumpHandlerTest {
 
     @Test
     void dhwOperationModeUnknownApiValueMapsToUndef() {
-        State read = handler.toDhwOperationModeState(new JsonPrimitive("SomeFutureMode"));
+        State read = handler
+                .toDhwOperationModeState(new ResourceValue("stringValue", new JsonPrimitive("SomeFutureMode")));
         assertEquals(org.openhab.core.types.UnDefType.UNDEF, read);
     }
 }

@@ -54,6 +54,7 @@ import org.openhab.binding.boschthermotechnology.internal.config.SubThingConfigu
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ChannelResourceBinding;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.CommandWriters;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ResourcePollingSupport;
+import org.openhab.binding.boschthermotechnology.internal.handler.support.ResourceValue;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.StateMappers;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.thing.Bridge;
@@ -330,14 +331,20 @@ public class HeatpumpHandler extends BaseThingHandler {
      * Maps the PointT API's DHW operation mode String value onto the {@code dhw-operation-mode}
      * channel's Number code. An unrecognized value is logged and reported as
      * {@link UnDefType#UNDEF} rather than failing the whole poll.
+     *
+     * <p>
+     * ADR-008 "Type-Aware Resource State Mapping": takes a {@link ResourceValue} like every other
+     * {@code ChannelResourceBinding} reader now does, but - unlike {@link StateMappers#onOff} -
+     * does not need to branch on the declared type; this resource is always read as a String.
      */
     // Package-private (not private) so HeatpumpHandlerTest can exercise this mapping directly with
     // a @ParameterizedTest, per rules/testing-rules.md, without going through the full HTTP poll
     // cycle just to test a pure conversion.
-    State toDhwOperationModeState(JsonElement value) {
-        Integer code = DHW_OPERATION_MODE_TO_CODE.get(value.getAsString());
+    State toDhwOperationModeState(ResourceValue resource) {
+        String apiValue = resource.value().getAsString();
+        Integer code = DHW_OPERATION_MODE_TO_CODE.get(apiValue);
         if (code == null) {
-            logger.debug("Unknown DHW operation mode value '{}' reported by gateway", value.getAsString());
+            logger.debug("Unknown DHW operation mode value '{}' reported by gateway", apiValue);
             return UnDefType.UNDEF;
         }
         return new DecimalType(code);

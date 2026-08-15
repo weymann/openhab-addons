@@ -87,7 +87,7 @@ class ZoneThermostatHandlerTest {
         when(gatewayHandler.getApiClient()).thenReturn(apiClient);
         when(gatewayHandler.getValidAccessToken()).thenReturn("token");
         when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new ResourceDto("x", "Float", 0, new JsonPrimitive(21.0)));
+                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(21.0)));
 
         // Act
         handler.initialize();
