@@ -15,8 +15,11 @@ package org.openhab.binding.boschthermotechnology.internal.handler.support;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.util.function.Function;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.OnOffType;
@@ -58,6 +61,42 @@ class CommandWritersTest {
     void onOffAcceptsOnOffTypeAndWritesBoolean(OnOffType command) {
         JsonElement value = CommandWriters.onOff(command);
         assertEquals(command == OnOffType.ON, value.getAsBoolean());
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "ON, start", "OFF, stop" })
+    void onOffTokensWritesDhwChargeStartStopStrings(OnOffType command, String expected) {
+        // Arrange
+        Function<Command, JsonElement> writer = CommandWriters.onOffTokens("start", "stop");
+
+        // Act
+        JsonElement value = writer.apply(command);
+
+        // Assert
+        assertEquals(expected, value.getAsString());
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "ON, on", "OFF, off" })
+    void onOffTokensWritesOnOffStrings(OnOffType command, String expected) {
+        // Arrange
+        Function<Command, JsonElement> writer = CommandWriters.onOffTokens("on", "off");
+
+        // Act
+        JsonElement value = writer.apply(command);
+
+        // Assert
+        assertEquals(expected, value.getAsString());
+    }
+
+    @Test
+    void onOffTokensRejectsUnsupportedCommandType() {
+        // Arrange
+        Function<Command, JsonElement> writer = CommandWriters.onOffTokens("start", "stop");
+
+        // Act + Assert
+        assertThrows(IllegalArgumentException.class, () -> writer.apply(new DecimalType(1)));
+        assertThrows(IllegalArgumentException.class, () -> writer.apply(RefreshType.REFRESH));
     }
 
     @Test

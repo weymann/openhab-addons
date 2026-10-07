@@ -97,6 +97,13 @@ public class PointTApiClient {
             if (resource == null) {
                 throw new PointTApiException("Empty resource response for path " + path);
             }
+            if (resource.value == null && resource.references == null) {
+                // Diagnostics (ADR-011): some resources answer HTTP 200 without a "value" field
+                // (observed for outdoor_t1 and awayMode/enabled on a heat pump). Log the raw body so
+                // the real envelope shape can be analyzed without enabling TRACE first.
+                logger.debug("Resource {} on gateway {} answered without a 'value' (id={}, type={}, writeable={}), "
+                        + "raw body={}", path, gatewayId, resource.id, resource.type, resource.writeable, body);
+            }
             return resource;
         } catch (JsonSyntaxException e) {
             throw new PointTApiException("Could not parse resource response for path " + path, e);
@@ -200,18 +207,20 @@ public class PointTApiClient {
         String shortPayload = gson.toJson(new ShortValuePayload(value));
         try {
             put(accessToken, url, shortPayload);
+            logger.debug("PUT {} accepted with short payload {}", path, shortPayload);
             return;
         } catch (PointTAuthException e) {
             throw e;
         } catch (PointTApiException e) {
-            logger.debug("Short value payload rejected for {}, retrying with full resource object: {}", path,
-                    e.getMessage());
+            logger.debug("Short value payload {} rejected for {} (HTTP {}), retrying with full resource object: {}",
+                    shortPayload, path, e.getHttpStatus(), e.getMessage());
         }
 
         ResourceDto currentResource = getResource(accessToken, gatewayId, path);
         currentResource.value = value;
         String fullPayload = gson.toJson(currentResource);
         put(accessToken, url, fullPayload);
+        logger.debug("PUT {} accepted with full payload {}", path, fullPayload);
     }
 
     private String resourceUrl(String gatewayId, String path) {

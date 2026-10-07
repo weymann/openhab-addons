@@ -123,4 +123,64 @@ public final class StateMappers {
             }
         };
     }
+
+    /**
+     * ON if a list resource ({@code "refEnum"}, entries in {@code references}) has at least one
+     * entry, OFF if it is empty (ADR-013). Used for e.g. {@code holidayMode/activeModes}. Any other
+     * value shape is logged and reported as {@link UnDefType#UNDEF}.
+     */
+    public static State hasEntries(ResourceValue resource) {
+        int count = entryCount(resource.value());
+        if (count < 0) {
+            LOGGER.debug("Resource of type '{}' is not a list (value={}), reporting UNDEF", resource.type(),
+                    resource.value());
+            return UnDefType.UNDEF;
+        }
+        return OnOffType.from(count > 0);
+    }
+
+    /**
+     * Number of entries of a list resource ({@code "refEnum"}, entries in {@code references}) as a
+     * plain number (ADR-013). Used for e.g. {@code /notifications}. Any other value shape is logged
+     * and reported as {@link UnDefType#UNDEF}.
+     */
+    public static State entryCount(ResourceValue resource) {
+        int count = entryCount(resource.value());
+        if (count < 0) {
+            LOGGER.debug("Resource of type '{}' is not a list (value={}), reporting UNDEF", resource.type(),
+                    resource.value());
+            return UnDefType.UNDEF;
+        }
+        return new DecimalType(count);
+    }
+
+    /**
+     * OFF if the value is the String {@code "off"} (case-insensitive), ON for every other String -
+     * the same interpretation the vendor app applies to {@code heatSources/chStatus}, which only
+     * ever tests for {@code "off"} (ADR-013). A JSON boolean maps directly; anything else is
+     * reported as {@link UnDefType#UNDEF}.
+     */
+    public static State activeUnlessOff(ResourceValue resource) {
+        JsonElement value = resource.value();
+        if (value.isJsonPrimitive()) {
+            if (value.getAsJsonPrimitive().isBoolean()) {
+                return OnOffType.from(value.getAsBoolean());
+            }
+            return OnOffType.from(!"off".equalsIgnoreCase(value.getAsString()));
+        }
+        LOGGER.debug("Unexpected non-primitive value {} for an active/off mapping, reporting UNDEF", value);
+        return UnDefType.UNDEF;
+    }
+
+    /** @return the number of list entries, or {@code -1} if the value is not a list shape */
+    private static int entryCount(JsonElement value) {
+        if (value.isJsonArray()) {
+            return value.getAsJsonArray().size();
+        }
+        if (value.isJsonObject() && value.getAsJsonObject().get("references") instanceof JsonElement references
+                && references.isJsonArray()) {
+            return references.getAsJsonArray().size();
+        }
+        return -1;
+    }
 }

@@ -16,6 +16,8 @@ import static org.openhab.binding.boschthermotechnology.internal.BoschThermotech
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CONFIG_ZONE_ID;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.AC_STANDARD_FUNCTIONS;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.DHW_CIRCUITS_LIST;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.ENERGY_COMPRESSOR_TOTAL_POWER;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.ENERGY_EHEATER_TOTAL_POWER;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.HEATING_CIRCUITS_LIST;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.POOL_ENABLED;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.PV_LIST;
@@ -38,6 +40,7 @@ import java.util.Set;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTApiClient;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTApiException;
+import org.openhab.binding.boschthermotechnology.internal.api.PointTAuthException;
 import org.openhab.binding.boschthermotechnology.internal.config.GatewayConfiguration;
 import org.openhab.binding.boschthermotechnology.internal.handler.GatewayHandler;
 import org.openhab.core.config.discovery.AbstractDiscoveryService;
@@ -70,9 +73,9 @@ import org.slf4j.LoggerFactory;
  * {@code energy-monitoring-eheater} are <b>not</b> proposed unconditionally alongside
  * {@code heatpump} - see ADR-010. A gateway with a heating/DHW circuit has its {@link SystemType}
  * determined by {@link SystemTypeDetector} first: {@code energy-monitoring} is proposed only for
- * boiler systems, both {@code energy-monitoring-compressor} and {@code energy-monitoring-eheater}
- * only for heat-pump systems, and none of the three for a system type that could not be
- * determined (fail-closed).
+ * boiler systems, {@code energy-monitoring-compressor} and {@code energy-monitoring-eheater}
+ * only for heat-pump systems <i>and</i> only if their own recording resource answers (ADR-012),
+ * and none of the three for a system type that could not be determined (fail-closed).
  *
  * @author Bernd Weymann - Initial contribution
  */
@@ -114,14 +117,22 @@ public class ChildThingDiscoveryService extends AbstractDiscoveryService {
                 // heat-pump systems - propose only the thing-type(s) matching this gateway's
                 // actual system type, nothing if it could not be determined (fail-closed).
                 SystemType systemType = systemTypeDetector.detect(apiClient, accessToken, gatewayId);
+                logger.debug("Gateway {} detected system type: {}", gatewayId, systemType);
                 switch (systemType) {
                     case BOILER ->
                         proposeSingletonChild(bridgeUID, gatewayId, THING_TYPE_ENERGY_MONITORING, "Energy Monitoring");
                     case HEAT_PUMP -> {
-                        proposeSingletonChild(bridgeUID, gatewayId, THING_TYPE_ENERGY_MONITORING_COMPRESSOR,
-                                "Energy Monitoring (Compressor)");
-                        proposeSingletonChild(bridgeUID, gatewayId, THING_TYPE_ENERGY_MONITORING_EHEATER,
-                                "Energy Monitoring (Electric Heater)");
+                        // ADR-012: a heat-pump system type alone is not enough - many heat pumps have
+                        // no electric heater (or expose no compressor recordings), so each thing is
+                        // proposed only if its own recording resource can actually be read.
+                        if (probeOptionalResource(apiClient, accessToken, gatewayId, ENERGY_COMPRESSOR_TOTAL_POWER)) {
+                            proposeSingletonChild(bridgeUID, gatewayId, THING_TYPE_ENERGY_MONITORING_COMPRESSOR,
+                                    "Energy Monitoring (Compressor)");
+                        }
+                        if (probeOptionalResource(apiClient, accessToken, gatewayId, ENERGY_EHEATER_TOTAL_POWER)) {
+                            proposeSingletonChild(bridgeUID, gatewayId, THING_TYPE_ENERGY_MONITORING_EHEATER,
+                                    "Energy Monitoring (Electric Heater)");
+                        }
                     }
                     case UNKNOWN -> logger.debug(
                             "Gateway {} system type could not be determined - not proposing any energy-monitoring thing",
@@ -153,15 +164,44 @@ public class ChildThingDiscoveryService extends AbstractDiscoveryService {
             // water-softener: not probed - see class Javadoc and ADR-006.
 
             List<String> zoneIds = apiClient.listResourceIds(accessToken, gatewayId, ZONES_LIST);
+            logger.debug("Gateway {} zones: {}", gatewayId, zoneIds);
             for (String zoneId : zoneIds) {
                 proposeZoneThermostat(bridgeUID, gatewayId, zoneId);
             }
+            logger.debug("Child thing discovery finished for gateway {}", gatewayId);
         } catch (PointTApiException e) {
             logger.debug("Child thing discovery failed for gateway {}: {}", gatewayId, e.getMessage());
         }
     }
 
+    /**
+     * Existence probe for an optional resource whose absence is not reported uniformly by the
+     * gateway (ADR-012): HTTP 404 and HTTP 403 (permission gap, see ADR-009) both mean "do not
+     * propose", and so does any other non-token failure - an optional child thing must never be
+     * proposed on the strength of a failed probe (fail-closed, like ADR-010), and a failing probe
+     * must not abort the rest of the scan either. Only a rejected access token (HTTP 401) is
+     * rethrown, exactly like every other probe in this class.
+     *
+     * @return {@code true} only if the resource answered with a 2xx response
+     * @throws PointTAuthException if the access token was rejected
+     */
+    private boolean probeOptionalResource(PointTApiClient apiClient, String accessToken, String gatewayId, String path)
+            throws PointTAuthException {
+        try {
+            boolean present = apiClient.tryGetResource(accessToken, gatewayId, path).isPresent();
+            logger.debug("Gateway {} optional probe {} -> {}", gatewayId, path, present ? "present" : "absent (404)");
+            return present;
+        } catch (PointTAuthException e) {
+            throw e;
+        } catch (PointTApiException e) {
+            logger.debug("Gateway {} optional probe {} failed with HTTP {}, treating as absent: {}", gatewayId, path,
+                    e.getHttpStatus(), e.getMessage());
+            return false;
+        }
+    }
+
     private void proposeSingletonChild(ThingUID bridgeUID, String gatewayId, ThingTypeUID thingTypeUID, String label) {
+        logger.debug("Proposing {} for gateway {}", thingTypeUID, gatewayId);
         ThingUID thingUID = new ThingUID(thingTypeUID, bridgeUID, thingTypeUID.getId());
         DiscoveryResult result = DiscoveryResultBuilder.create(thingUID).withBridge(bridgeUID)
                 .withProperty(CONFIG_GATEWAY_ID, gatewayId).withRepresentationProperty(CONFIG_GATEWAY_ID)

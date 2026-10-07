@@ -12,6 +12,8 @@
  */
 package org.openhab.binding.boschthermotechnology.internal.handler.support;
 
+import java.util.function.Function;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.OnOffType;
@@ -65,6 +67,27 @@ public final class CommandWriters {
             return new JsonPrimitive(onOff == OnOffType.ON);
         }
         throw new IllegalArgumentException("Unsupported command type " + command.getClass().getSimpleName());
+    }
+
+    /**
+     * Creates a writer for on/off channels whose PointT resource is a {@code "stringValue"} with
+     * resource-specific tokens instead of a JSON boolean - e.g. {@code dhwCircuits/dhw1/charge}
+     * expects {@code "start"}/{@code "stop"}, {@code dhwCircuits/dhw1/reduceTempOnAlarm} expects
+     * {@code "on"}/{@code "off"} (see ADR-011). Mirrors the reference implementation's
+     * {@code on_value}/{@code off_value} per switch.
+     *
+     * @param onToken the String written for {@link OnOffType#ON}
+     * @param offToken the String written for {@link OnOffType#OFF}
+     * @return a writer that throws {@link IllegalArgumentException} if the command is not an
+     *         {@link OnOffType}
+     */
+    public static Function<Command, JsonElement> onOffTokens(String onToken, String offToken) {
+        return command -> {
+            if (command instanceof OnOffType onOff) {
+                return new JsonPrimitive(onOff == OnOffType.ON ? onToken : offToken);
+            }
+            throw new IllegalArgumentException("Unsupported command type " + command.getClass().getSimpleName());
+        };
     }
 
     /**

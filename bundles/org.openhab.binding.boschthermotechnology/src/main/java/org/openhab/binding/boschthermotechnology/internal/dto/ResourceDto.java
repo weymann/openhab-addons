@@ -38,6 +38,12 @@ public class ResourceDto {
     public int writeable;
     public @Nullable JsonElement value;
 
+    /**
+     * Only present on {@code "refEnum"} list resources (e.g. {@code /notifications},
+     * {@code /holidayMode/activeModes}), which carry their entries here instead of in {@code value}.
+     */
+    public @Nullable JsonElement references;
+
     public ResourceDto() {
     }
 

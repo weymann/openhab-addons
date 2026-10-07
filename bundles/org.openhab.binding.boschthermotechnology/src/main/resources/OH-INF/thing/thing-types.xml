@@ -508,25 +508,25 @@
 	</channel-type>
 
 	<channel-type id="season-optimizer-mode">
-		<item-type>String</item-type>
+		<item-type>Number</item-type>
 		<label>Season Optimizer Mode</label>
-		<description>
-			Raw season optimizer mode reported/expected by the gateway. TODO ($Dev): confirm the
-			exact enumeration of
-			values against a live gateway - currently passed through as-is,
-			analogous to heat-source-ch-status.
-		</description>
+		<description>Season optimizer mode of the system. The numeric codes are a binding-internal mapping onto the gateway's
+			string values.</description>
+		<state>
+			<options>
+				<option value="0">Auto</option>
+				<option value="1">Idle</option>
+				<option value="2">Heating</option>
+				<option value="3">Cooling</option>
+			</options>
+		</state>
 	</channel-type>
 
 	<channel-type id="holiday-mode-active">
-		<item-type>String</item-type>
-		<label>Active Holiday Mode</label>
-		<description>
-			Raw summary of the currently active holiday mode, as reported by
-			holidayMode/activeModes. Read-only by
-			design - creating/editing/deleting holiday modes
-			is deliberately not modeled as a channel, see ADR-005.
-		</description>
+		<item-type>Switch</item-type>
+		<label>Holiday Mode Active</label>
+		<description>ON while at least one holiday mode is active. Read-only, holiday modes are not editable via the binding,
+			see ADR-005.</description>
 		<state readOnly="true"/>
 	</channel-type>
 
@@ -573,14 +573,9 @@
 	</channel-type>
 
 	<channel-type id="heat-source-ch-status">
-		<item-type>String</item-type>
+		<item-type>Switch</item-type>
 		<label>Heat Source CH Status</label>
-		<description>
-			Raw central heating status reported by the heat source. TODO: confirm the exact value
-			shape (boolean,
-			numeric code, or string) against a live gateway - currently passed through
-			as-is.
-		</description>
+		<description>ON while the heat source reports central heating as active, OFF if it reports "off".</description>
 		<state readOnly="true"/>
 	</channel-type>
 
@@ -617,16 +612,10 @@
 	</channel-type>
 
 	<channel-type id="notifications-active">
-		<item-type>String</item-type>
+		<item-type>Number</item-type>
 		<label>Active Notifications</label>
-		<description>
-			Raw active notifications/faults reported by the gateway, as a JSON string. TODO: confirm
-			the exact
-			response shape against a live gateway and consider splitting into dedicated
-			channels (e.g. a trigger channel per
-			fault) once known.
-		</description>
-		<state readOnly="true"/>
+		<description>Number of currently active notifications/faults reported by the gateway.</description>
+		<state readOnly="true" pattern="%d"/>
 	</channel-type>
 
 	<channel-type id="dhw-charge">
@@ -694,13 +683,27 @@
 	</channel-type>
 
 	<channel-type id="ventilation-operation-mode">
-		<item-type>String</item-type>
+		<item-type>Number</item-type>
 		<label>Ventilation Operation Mode</label>
-		<description>
-			Raw ventilation operation mode reported/expected by the gateway. TODO ($Dev): confirm
-			the exact
-			enumeration of values against a live gateway.
-		</description>
+		<description>Operation mode of the ventilation zone. The numeric codes are a binding-internal mapping onto the
+			gateway's string values.</description>
+		<state>
+			<options>
+				<option value="0">Off</option>
+				<option value="1">Auto</option>
+				<option value="2">Demand</option>
+				<option value="3">Minimum</option>
+				<option value="4">Reduced</option>
+				<option value="5">Nominal</option>
+				<option value="6">Maximum</option>
+				<option value="7">Party</option>
+				<option value="8">Sleep</option>
+				<option value="9">Intensive</option>
+				<option value="10">Bypass</option>
+				<option value="11">Fireplace</option>
+				<option value="12">Free Function</option>
+			</options>
+		</state>
 	</channel-type>
 
 	<channel-type id="ventilation-filter-remaining-time">
@@ -814,23 +817,37 @@
 	</channel-type>
 
 	<channel-type id="ac-operation-mode">
-		<item-type>String</item-type>
+		<item-type>Number</item-type>
 		<label>AC Operation Mode</label>
-		<description>
-			Raw RAC operation mode reported/expected by the gateway. TODO ($Dev): confirm the exact
-			enumeration of
-			values against a live gateway.
-		</description>
+		<description>Operation mode of the air conditioner. The numeric codes are a binding-internal mapping onto the
+			gateway's string values.</description>
+		<state>
+			<options>
+				<option value="0">Auto</option>
+				<option value="1">Heat</option>
+				<option value="2">Cool</option>
+				<option value="3">Dry</option>
+				<option value="4">Fan</option>
+				<option value="5">Off</option>
+			</options>
+		</state>
 	</channel-type>
 
 	<channel-type id="ac-fan-speed">
-		<item-type>String</item-type>
+		<item-type>Number</item-type>
 		<label>AC Fan Speed</label>
-		<description>
-			Raw RAC fan speed reported/expected by the gateway. TODO ($Dev): confirm the exact
-			enumeration of values
-			against a live gateway.
-		</description>
+		<description>Fan speed of the air conditioner. The numeric codes are a binding-internal mapping onto the gateway's
+			string values.</description>
+		<state>
+			<options>
+				<option value="0">Auto</option>
+				<option value="1">Quiet</option>
+				<option value="2">Low</option>
+				<option value="3">Medium</option>
+				<option value="4">High</option>
+				<option value="5">Turbo</option>
+			</options>
+		</state>
 	</channel-type>
 
 	<channel-type id="ac-temperature-setpoint">

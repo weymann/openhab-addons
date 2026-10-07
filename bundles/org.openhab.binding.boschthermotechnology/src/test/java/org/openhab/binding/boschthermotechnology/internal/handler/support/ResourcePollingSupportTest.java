@@ -16,6 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -23,6 +24,8 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -34,12 +37,14 @@ import org.openhab.binding.boschthermotechnology.internal.api.PointTApiException
 import org.openhab.binding.boschthermotechnology.internal.api.PointTAuthException;
 import org.openhab.binding.boschthermotechnology.internal.dto.ResourceDto;
 import org.openhab.binding.boschthermotechnology.internal.handler.PointTAccessProvider;
+import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.types.State;
 import org.openhab.core.types.UnDefType;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonPrimitive;
 
 /**
@@ -229,5 +234,93 @@ class ResourcePollingSupportTest {
         assertEquals(1, statusUpdates.size());
         assertEquals(ThingStatus.OFFLINE, statusUpdates.get(0).status());
         assertEquals(ThingStatusDetail.COMMUNICATION_ERROR, statusUpdates.get(0).detail());
+    }
+
+    private ResourcePollingSupport createWritableSupport() {
+        List<ChannelResourceBinding> bindings = List.of(ChannelResourceBinding.readWrite(CHANNEL_A, PATH_A,
+                StateMappers::onOff, CommandWriters.onOffTokens("start", "stop")));
+        return new ResourcePollingSupport(states::put,
+                (status, detail, description) -> statusUpdates.add(new StatusUpdate(status, detail, description)),
+                accessProvider, GATEWAY_ID, bindings);
+    }
+
+    @Test
+    void whenResourceAnswersWithoutValueThenChannelIsNullAndThingStaysOnline() throws Exception {
+        // Arrange
+        when(apiClient.getResource(any(), any(), eq(PATH_A))).thenReturn(new ResourceDto("a", "floatValue", 0, null));
+        when(apiClient.getResource(any(), any(), eq(PATH_B)))
+                .thenReturn(new ResourceDto("b", "stringValue", 0, new JsonPrimitive("valueB")));
+
+        // Act
+        support.poll();
+
+        // Assert
+        assertEquals(UnDefType.NULL, states.get(CHANNEL_A));
+        assertEquals(new StringType("valueB"), states.get(CHANNEL_B));
+        assertEquals(ThingStatus.ONLINE, statusUpdates.get(0).status());
+    }
+
+    @Test
+    void whenRefEnumResourceCarriesReferencesThenTheyAreUsedAsValue() throws Exception {
+        // Arrange
+        ResourceDto listResource = new ResourceDto("a", "refEnum", 0, null);
+        com.google.gson.JsonArray entries = new com.google.gson.JsonArray();
+        entries.add("/notifications/n1");
+        listResource.references = entries;
+        when(apiClient.getResource(any(), any(), eq(PATH_A))).thenReturn(listResource);
+        when(apiClient.getResource(any(), any(), eq(PATH_B)))
+                .thenReturn(new ResourceDto("b", "stringValue", 0, new JsonPrimitive("valueB")));
+
+        // Act
+        support.poll();
+
+        // Assert
+        assertEquals(new StringType(entries.toString()), states.get(CHANNEL_A));
+    }
+
+    @Test
+    void whenCommandWrittenThenTokenIsPutAndReadBackIsScheduled() throws Exception {
+        // Arrange
+        ResourcePollingSupport writable = createWritableSupport();
+        ScheduledExecutorService scheduler = mock(ScheduledExecutorService.class);
+        writable.start(scheduler, 60);
+
+        // Act
+        writable.handleCommand(CHANNEL_A, OnOffType.ON);
+
+        // Assert
+        verify(apiClient).putResource(eq("token"), eq(GATEWAY_ID), eq(PATH_A), eq(new JsonPrimitive("start")));
+        verify(scheduler).schedule(any(Runnable.class), eq(2L), eq(TimeUnit.SECONDS));
+        verify(scheduler).schedule(any(Runnable.class), eq(10L), eq(TimeUnit.SECONDS));
+        assertEquals(0, statusUpdates.size());
+    }
+
+    @Test
+    void whenWriteFailsThenThingStatusIsNotChangedAndReadBackIsStillScheduled() throws Exception {
+        // Arrange
+        ResourcePollingSupport writable = createWritableSupport();
+        ScheduledExecutorService scheduler = mock(ScheduledExecutorService.class);
+        writable.start(scheduler, 60);
+        org.mockito.Mockito.doThrow(new PointTApiException("boom", HttpStatus.BAD_REQUEST_400)).when(apiClient)
+                .putResource(any(), any(), any(), any(JsonElement.class));
+
+        // Act
+        writable.handleCommand(CHANNEL_A, OnOffType.OFF);
+
+        // Assert
+        assertEquals(0, statusUpdates.size());
+        verify(scheduler).schedule(any(Runnable.class), eq(2L), eq(TimeUnit.SECONDS));
+    }
+
+    @Test
+    void whenCommandCannotBeMappedThenNothingIsWritten() throws Exception {
+        // Arrange
+        ResourcePollingSupport writable = createWritableSupport();
+
+        // Act
+        writable.handleCommand(CHANNEL_A, new StringType("nope"));
+
+        // Assert
+        verify(apiClient, never()).putResource(any(), any(), any(), any(JsonElement.class));
     }
 }

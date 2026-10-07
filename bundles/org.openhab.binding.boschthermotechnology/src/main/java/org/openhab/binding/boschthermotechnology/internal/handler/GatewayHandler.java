@@ -45,6 +45,7 @@ import org.openhab.binding.boschthermotechnology.internal.api.PointTAuthExceptio
 import org.openhab.binding.boschthermotechnology.internal.config.GatewayConfiguration;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ChannelResourceBinding;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.CommandWriters;
+import org.openhab.binding.boschthermotechnology.internal.handler.support.OptionMapping;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ResourcePollingSupport;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.StateMappers;
 import org.openhab.core.thing.Bridge;
@@ -184,18 +185,21 @@ public class GatewayHandler extends BaseBridgeHandler implements PointTAccessPro
     }
 
     private List<ChannelResourceBinding> systemChannelBindings() {
+        // wire spellings taken from the vendor app's SeasonOptimizerMode enum; case is tolerated on read
+        OptionMapping seasonMode = OptionMapping.ofWireValues(CHANNEL_SYSTEM_SEASON_OPTIMIZER_MODE, "auto", "idle",
+                "heating", "cooling");
         return List.of(
                 ChannelResourceBinding.readOnly(CHANNEL_SYSTEM_OUTDOOR_TEMPERATURE, OUTDOOR_TEMPERATURE,
                         StateMappers::temperature),
                 ChannelResourceBinding.readWrite(CHANNEL_SYSTEM_AWAY_MODE_ENABLED, AWAY_MODE_ENABLED,
-                        StateMappers::onOff, CommandWriters::onOff),
+                        StateMappers::onOff, CommandWriters.onOffTokens("on", "off")),
                 ChannelResourceBinding.readWrite(CHANNEL_SYSTEM_SILENT_MODE_ENABLED, SILENT_MODE_ENABLED,
                         StateMappers::onOff, CommandWriters::onOff),
                 ChannelResourceBinding.readWrite(CHANNEL_SYSTEM_SEASON_OPTIMIZER_MODE, SEASON_OPTIMIZER_MODE,
-                        StateMappers::rawString, CommandWriters::string),
+                        seasonMode::toState, seasonMode::toJson),
                 ChannelResourceBinding.readOnly(CHANNEL_SYSTEM_HOLIDAY_MODE_ACTIVE, HOLIDAY_MODE_ACTIVE,
-                        StateMappers::rawString),
-                ChannelResourceBinding.readOnly(CHANNEL_NOTIFICATIONS_ACTIVE, NOTIFICATIONS, StateMappers::rawString));
+                        StateMappers::hasEntries),
+                ChannelResourceBinding.readOnly(CHANNEL_NOTIFICATIONS_ACTIVE, NOTIFICATIONS, StateMappers::entryCount));
     }
 
     /**

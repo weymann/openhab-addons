@@ -105,4 +105,44 @@ class StateMappersTest {
         State state = StateMappers.rawString(new ResourceValue("refEnum", object));
         assertEquals(new org.openhab.core.library.types.StringType(object.toString()), state);
     }
+
+    @org.junit.jupiter.api.Test
+    void hasEntriesAndEntryCountReadReferencesObject() {
+        com.google.gson.JsonObject object = new com.google.gson.JsonObject();
+        com.google.gson.JsonArray array = new com.google.gson.JsonArray();
+        array.add("/notifications/n1");
+        array.add("/notifications/n2");
+        object.add("references", array);
+        ResourceValue resource = new ResourceValue("refEnum", object);
+        assertEquals(OnOffType.ON, StateMappers.hasEntries(resource));
+        assertEquals(new org.openhab.core.library.types.DecimalType(2), StateMappers.entryCount(resource));
+    }
+
+    @org.junit.jupiter.api.Test
+    void hasEntriesAndEntryCountHandleEmptyAndPlainArrays() {
+        ResourceValue empty = new ResourceValue("refEnum", new com.google.gson.JsonArray());
+        assertEquals(OnOffType.OFF, StateMappers.hasEntries(empty));
+        assertEquals(new org.openhab.core.library.types.DecimalType(0), StateMappers.entryCount(empty));
+    }
+
+    @org.junit.jupiter.api.Test
+    void hasEntriesAndEntryCountReportUndefForNonList() {
+        ResourceValue scalar = new ResourceValue("stringValue", new JsonPrimitive("x"));
+        assertEquals(UnDefType.UNDEF, StateMappers.hasEntries(scalar));
+        assertEquals(UnDefType.UNDEF, StateMappers.entryCount(scalar));
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "off,OFF", "OFF,OFF", "on,ON", "heating,ON", "active,ON" })
+    void activeUnlessOffInterpretsStrings(String wire, String expected) {
+        assertEquals(OnOffType.valueOf(expected),
+                StateMappers.activeUnlessOff(new ResourceValue("stringValue", new JsonPrimitive(wire))));
+    }
+
+    @org.junit.jupiter.api.Test
+    void activeUnlessOffMapsBooleanAndRejectsObjects() {
+        assertEquals(OnOffType.ON, StateMappers.activeUnlessOff(new ResourceValue("x", new JsonPrimitive(true))));
+        assertEquals(UnDefType.UNDEF,
+                StateMappers.activeUnlessOff(new ResourceValue("x", new com.google.gson.JsonObject())));
+    }
 }

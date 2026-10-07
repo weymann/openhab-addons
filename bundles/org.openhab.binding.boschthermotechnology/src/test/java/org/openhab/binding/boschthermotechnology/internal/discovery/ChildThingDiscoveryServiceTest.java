@@ -21,6 +21,8 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CONFIG_GATEWAY_ID;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.ENERGY_COMPRESSOR_TOTAL_POWER;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.ENERGY_EHEATER_TOTAL_POWER;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.HEATING_CIRCUITS_LIST;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.POOL_ENABLED;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.PV_LIST;
@@ -43,6 +45,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTApiClient;
+import org.openhab.binding.boschthermotechnology.internal.api.PointTApiException;
 import org.openhab.binding.boschthermotechnology.internal.dto.ResourceDto;
 import org.openhab.binding.boschthermotechnology.internal.handler.GatewayHandler;
 import org.openhab.core.config.core.Configuration;
@@ -120,6 +123,11 @@ class ChildThingDiscoveryServiceTest {
                 .thenReturn(Optional.of(new ResourceDto("x", "stringValue", 0, new JsonPrimitive(value))));
     }
 
+    private void givenResourcePresent(String path) throws Exception {
+        when(apiClient.tryGetResource(any(), any(), eq(path)))
+                .thenReturn(Optional.of(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(0))));
+    }
+
     @Test
     void whenBoilerSystemThenOnlyEnergyMonitoringProposed() throws Exception {
         // Arrange
@@ -130,16 +138,18 @@ class ChildThingDiscoveryServiceTest {
         service.startScan();
 
         // Assert
-        assertTrue(discoveredTypes.contains(THING_TYPE_ENERGY_MONITORING));
+        assertTrue(discoveredTypes.contains(THING_TYPE_ENERGY_MONITORING), "discovered types were: " + discoveredTypes);
         assertFalse(discoveredTypes.contains(THING_TYPE_ENERGY_MONITORING_COMPRESSOR));
         assertFalse(discoveredTypes.contains(THING_TYPE_ENERGY_MONITORING_EHEATER));
     }
 
     @Test
-    void whenHeatPumpSystemThenCompressorAndEHeaterProposedNotEnergyMonitoring() throws Exception {
+    void whenHeatPumpSystemWithBothRecordingsThenCompressorAndEHeaterProposedNotEnergyMonitoring() throws Exception {
         // Arrange
         givenHasHeatpump();
         givenSystemType("heatpump_single");
+        givenResourcePresent(ENERGY_COMPRESSOR_TOTAL_POWER);
+        givenResourcePresent(ENERGY_EHEATER_TOTAL_POWER);
 
         // Act
         service.startScan();
@@ -148,6 +158,40 @@ class ChildThingDiscoveryServiceTest {
         assertFalse(discoveredTypes.contains(THING_TYPE_ENERGY_MONITORING));
         assertTrue(discoveredTypes.contains(THING_TYPE_ENERGY_MONITORING_COMPRESSOR));
         assertTrue(discoveredTypes.contains(THING_TYPE_ENERGY_MONITORING_EHEATER));
+    }
+
+    @Test
+    void whenHeatPumpHasNoEHeaterRecordingThenOnlyCompressorProposed() throws Exception {
+        // Arrange - the e-heater probe answers HTTP 404 (default mock: Optional.empty())
+        givenHasHeatpump();
+        givenSystemType("heatpump_single");
+        givenResourcePresent(ENERGY_COMPRESSOR_TOTAL_POWER);
+
+        // Act
+        service.startScan();
+
+        // Assert
+        assertTrue(discoveredTypes.contains(THING_TYPE_ENERGY_MONITORING_COMPRESSOR));
+        assertFalse(discoveredTypes.contains(THING_TYPE_ENERGY_MONITORING_EHEATER));
+    }
+
+    @Test
+    void whenEHeaterProbeIsForbiddenThenItIsNotProposedAndScanContinues() throws Exception {
+        // Arrange - HTTP 403 is a permission gap for that one resource (ADR-009), not a dead token
+        givenHasHeatpump();
+        givenSystemType("heatpump_single");
+        givenResourcePresent(ENERGY_COMPRESSOR_TOTAL_POWER);
+        when(apiClient.tryGetResource(any(), any(), eq(ENERGY_EHEATER_TOTAL_POWER)))
+                .thenThrow(new PointTApiException("forbidden", 403));
+        when(apiClient.listResourceIds(any(), any(), eq(PV_LIST))).thenReturn(List.of("pv1"));
+
+        // Act
+        service.startScan();
+
+        // Assert
+        assertTrue(discoveredTypes.contains(THING_TYPE_ENERGY_MONITORING_COMPRESSOR));
+        assertFalse(discoveredTypes.contains(THING_TYPE_ENERGY_MONITORING_EHEATER));
+        assertTrue(discoveredTypes.contains(THING_TYPE_PV));
     }
 
     @Test
@@ -173,6 +217,8 @@ class ChildThingDiscoveryServiceTest {
         // that share the same startScan() method.
         givenHasHeatpump();
         givenSystemType("heatpump_single");
+        givenResourcePresent(ENERGY_COMPRESSOR_TOTAL_POWER);
+        givenResourcePresent(ENERGY_EHEATER_TOTAL_POWER);
         when(apiClient.listResourceIds(any(), any(), eq(PV_LIST))).thenReturn(List.of("pv1"));
         when(apiClient.tryGetResource(any(), any(), eq(POOL_ENABLED)))
                 .thenReturn(Optional.of(new ResourceDto("x", "stringValue", 0, new JsonPrimitive(true))));

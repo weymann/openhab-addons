@@ -26,6 +26,7 @@ import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.boschthermotechnology.internal.config.SubThingConfiguration;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ChannelResourceBinding;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.CommandWriters;
+import org.openhab.binding.boschthermotechnology.internal.handler.support.OptionMapping;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ResourcePollingSupport;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.StateMappers;
 import org.openhab.core.thing.Bridge;
@@ -69,11 +70,17 @@ public class AcUnitHandler extends BaseThingHandler {
 
         updateStatus(ThingStatus.UNKNOWN);
 
+        // values are NOT confirmed for PointT (taken from the vendor's other backend), see OPEN-QUESTIONS.md
+        OptionMapping operationMode = OptionMapping.ofWireValues(CHANNEL_AC_OPERATION_MODE, "auto", "heat", "cool",
+                "dry", "fan", "off");
+        OptionMapping fanSpeed = OptionMapping.ofWireValues(CHANNEL_AC_FAN_SPEED, "auto", "quiet", "low", "medium",
+                "high", "turbo");
+
         List<ChannelResourceBinding> bindings = List.of(
-                ChannelResourceBinding.readWrite(CHANNEL_AC_OPERATION_MODE, AC_OPERATION_MODE, StateMappers::rawString,
-                        CommandWriters::string),
-                ChannelResourceBinding.readWrite(CHANNEL_AC_FAN_SPEED, AC_FAN_SPEED, StateMappers::rawString,
-                        CommandWriters::string),
+                ChannelResourceBinding.readWrite(CHANNEL_AC_OPERATION_MODE, AC_OPERATION_MODE, operationMode::toState,
+                        operationMode::toJson),
+                ChannelResourceBinding.readWrite(CHANNEL_AC_FAN_SPEED, AC_FAN_SPEED, fanSpeed::toState,
+                        fanSpeed::toJson),
                 ChannelResourceBinding.readWrite(CHANNEL_AC_TEMPERATURE_SETPOINT, AC_TEMPERATURE_SETPOINT,
                         StateMappers::temperature, CommandWriters::number));
 

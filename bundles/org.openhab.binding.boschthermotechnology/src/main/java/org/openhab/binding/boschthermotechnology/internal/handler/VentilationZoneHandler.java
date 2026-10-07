@@ -23,7 +23,7 @@ import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.openhab.binding.boschthermotechnology.internal.config.SubThingConfiguration;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ChannelResourceBinding;
-import org.openhab.binding.boschthermotechnology.internal.handler.support.CommandWriters;
+import org.openhab.binding.boschthermotechnology.internal.handler.support.OptionMapping;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ResourcePollingSupport;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.StateMappers;
 import org.openhab.core.thing.Bridge;
@@ -69,9 +69,14 @@ public class VentilationZoneHandler extends BaseThingHandler {
 
         updateStatus(ThingStatus.UNKNOWN);
 
+        // wire values confirmed in the vendor app; order = Number code (see thing-types.xml)
+        OptionMapping operationMode = OptionMapping.ofWireValues(CHANNEL_VENTILATION_OPERATION_MODE, "off", "time",
+                "dem", "min", "red", "nom", "max", "party", "fallAsleep", "powerVent", "exhaustOnly", "fireplace",
+                "freefct");
+
         List<ChannelResourceBinding> bindings = List.of(
                 ChannelResourceBinding.readWrite(CHANNEL_VENTILATION_OPERATION_MODE, VENTILATION_OPERATION_MODE,
-                        StateMappers::rawString, CommandWriters::string),
+                        operationMode::toState, operationMode::toJson),
                 ChannelResourceBinding.readOnly(CHANNEL_VENTILATION_FILTER_REMAINING_TIME,
                         VENTILATION_FILTER_REMAINING_TIME, StateMappers::minutes));
 

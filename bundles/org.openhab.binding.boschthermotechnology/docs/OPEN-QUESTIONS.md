@@ -37,9 +37,25 @@ and the water-softener entry below.
 
 Everything below needs a `TRACE`-level log excerpt (`org.openhab.binding.boschthermotechnology.internal.api.PointTApiClient` at `TRACE`) captured while the relevant subsystem is actually present and active, the same way items 1 and 2 above were resolved. Several of these only apply if the gateway in question actually has that subsystem (PV, AC, ventilation, water softener, a cascade heat source) - if you don't own that hardware, these will likely stay open indefinitely and that is fine.
 
+### Reported 2026-10-06 (heat pump, forum) - see ADR-011/ADR-012
+
+- **`outdoor-temperature` and `away-mode-enabled` stay `NULL`** (`GET resource/system/sensors/temperatures/outdoor_t1`, `GET resource/system/awayMode/enabled`) - the gateway answers successfully but the envelope has no `value`. Needed: the `DEBUG` line `answered without a 'value' ... raw body=...` from `PointTApiClient`, or a `TRACE` capture of both GETs. Candidate alternative for the outdoor temperature (unverified): `recordings/system/sensors/temperatures/outdoor_t1`.
+- **Write value shape of `away-mode-enabled`, `silent-mode-enabled`, pool, PV and zone child lock** - still written as JSON boolean via `CommandWriters.onOff`. `dhw-charge` needed `"start"`/`"stop"` Strings instead (ADR-011), so these may need string tokens too. Needed: a `TRACE` capture of the GET (declared `type`, value) and of the PUT/read-back after switching the channel in the vendor app and in openHAB.
+- **Absent electric heater** - which HTTP status does `recordings/heatSources/emon/total/eheater` answer on a pump without one? ADR-012 treats any non-2xx as "absent"; the `optional probe` `DEBUG` lines show the real status.
+
+### Number/Switch mapping (ADR-013)
+
+- **`season-optimizer-mode`** - wire spelling of `auto/idle/heating/cooling` unverified (names from the app). Unknown values appear as INFO log and `UNDEF`.
+- **`ac-operation-mode`, `ac-fan-speed`** - values come from the vendor's other backend, not confirmed for PointT.
+- **`holiday-mode-active`, `notifications-active`** - `refEnum` list shape (`references`) assumed.
+- **`away-mode-enabled`** - `on`/`off` token taken from the app; read returned NULL in the forum report, still open.
+- **`pv-inverter-info`** stays String (no known value set).
+
+---
+
 ### Heat source status and metering
 
-- **`heat-source-ch-status`** (`GET resource/heatSources/chStatus`) - value shape unconfirmed: boolean, numeric code, or string. Currently passed through as-is via `StateMappers.rawString`. Source: `thing-types.xml` channel-type `heat-source-ch-status`.
+- **`heat-source-ch-status`** (`GET resource/heatSources/chStatus`) - value shape unconfirmed: boolean, numeric code, or string. Now a Switch via `StateMappers.activeUnlessOff` (`off` -> OFF, ADR-013). Source: `thing-types.xml` channel-type `heat-source-ch-status`.
 - **`heat-source-working-time-total-system`** (`GET resource/heatSources/workingTime/totalSystem`) - unit assumed to be hours, unconfirmed. Source: `thing-types.xml` channel-type `heat-source-working-time-total-system`.
 - **`recordings/*`** (e.g. `GET resource/recordings/heatSources/actualCHPower`) - unconfirmed whether this returns a single scalar or a `YRecording`-style time series (per `myapp-api-analysis.md`). Currently `EnergyMonitoringHandler` treats all `recordings/*` channels as scalars. Source: `EnergyMonitoringHandler.java` class Javadoc, `thing-types.xml` channel-type `energy-actual-ch-power` (and siblings).
 

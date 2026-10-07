@@ -105,6 +105,18 @@ public class HeatpumpHandler extends BaseThingHandler {
     private static final String GROUP_HEAT_SOURCE_PREFIX = "heat-source-";
 
     /**
+     * ADR-011: {@code dhwCircuits/{id}/charge} is a {@code "stringValue"} resource that reports and
+     * expects {@code "start"}/{@code "stop"} - writing a JSON boolean is silently ignored by the
+     * heat pump (reported 2026-10-06: the Item snapped back to OFF on the next poll).
+     */
+    private static final String DHW_CHARGE_ON_TOKEN = "start";
+    private static final String DHW_CHARGE_OFF_TOKEN = "stop";
+
+    /** ADR-011: {@code dhwCircuits/{id}/reduceTempOnAlarm} uses {@code "on"}/{@code "off"} Strings. */
+    private static final String ON_OFF_ON_TOKEN = "on";
+    private static final String ON_OFF_OFF_TOKEN = "off";
+
+    /**
      * Bidirectional mapping between the {@code dhw-operation-mode} channel's Number codes (see the
      * {@code option} values in {@code thing-types.xml}) and the String values the PointT API
      * actually reports/expects - unchanged from the pre-ADR-006 {@code GatewayHandler}.
@@ -224,6 +236,9 @@ public class HeatpumpHandler extends BaseThingHandler {
             lastFailureMessage = e.getMessage();
         }
 
+        logger.debug("Heatpump discovery for gateway {}: heatingCircuits={}, dhwCircuits={}, failed={}",
+                config.gatewayId, heatingCircuitIds, dhwCircuitIds, discoveryFailed);
+
         if (discoveryFailed) {
             updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, lastFailureMessage);
             return;
@@ -257,6 +272,8 @@ public class HeatpumpHandler extends BaseThingHandler {
 
         addHeatSource(channels, bindings, GROUP_HEAT_SOURCE_PREFIX + HEAT_SOURCE_ID_DEFAULT);
 
+        logger.debug("Heatpump gateway {}: built {} channels, {} resource bindings ({})", config.gatewayId,
+                channels.size(), bindings.size(), bindings.stream().map(ChannelResourceBinding::resourcePath).toList());
         updateThing(editThing().withChannels(channels).build());
 
         ResourcePollingSupport support = new ResourcePollingSupport(this::updateState, this::updateStatus,
@@ -290,13 +307,15 @@ public class HeatpumpHandler extends BaseThingHandler {
                 DHW_OPERATION_MODE_TEMPLATE.formatted(circuitId), this::toDhwOperationModeState,
                 this::toDhwOperationModeJson));
         bindings.add(ChannelResourceBinding.readWrite(groupChannelId(groupId, CHANNEL_DHW_CHARGE),
-                DHW_CHARGE_TEMPLATE.formatted(circuitId), StateMappers::onOff, CommandWriters::onOff));
+                DHW_CHARGE_TEMPLATE.formatted(circuitId), StateMappers::onOff,
+                CommandWriters.onOffTokens(DHW_CHARGE_ON_TOKEN, DHW_CHARGE_OFF_TOKEN)));
         bindings.add(ChannelResourceBinding.readWrite(groupChannelId(groupId, CHANNEL_DHW_REDUCE_TEMP_ON_ALARM),
-                DHW_REDUCE_TEMP_ON_ALARM_TEMPLATE.formatted(circuitId), StateMappers::onOff, CommandWriters::onOff));
+                DHW_REDUCE_TEMP_ON_ALARM_TEMPLATE.formatted(circuitId), StateMappers::onOff,
+                CommandWriters.onOffTokens(ON_OFF_ON_TOKEN, ON_OFF_OFF_TOKEN)));
     }
 
     private void addHeatSource(List<Channel> channels, List<ChannelResourceBinding> bindings, String groupId) {
-        addChannel(channels, groupId, CHANNEL_HEAT_SOURCE_CH_STATUS, "String", "heat-source-ch-status");
+        addChannel(channels, groupId, CHANNEL_HEAT_SOURCE_CH_STATUS, "Switch", "heat-source-ch-status");
         addChannel(channels, groupId, CHANNEL_HEAT_SOURCE_ACTUAL_SUPPLY_TEMPERATURE, "Number:Temperature",
                 "heat-source-actual-supply-temperature");
         addChannel(channels, groupId, CHANNEL_HEAT_SOURCE_RETURN_TEMPERATURE, "Number:Temperature",
@@ -306,7 +325,7 @@ public class HeatpumpHandler extends BaseThingHandler {
                 "heat-source-working-time-total-system");
 
         bindings.add(ChannelResourceBinding.readOnly(groupChannelId(groupId, CHANNEL_HEAT_SOURCE_CH_STATUS),
-                HEAT_SOURCE_CH_STATUS, StateMappers::rawString));
+                HEAT_SOURCE_CH_STATUS, StateMappers::activeUnlessOff));
         bindings.add(
                 ChannelResourceBinding.readOnly(groupChannelId(groupId, CHANNEL_HEAT_SOURCE_ACTUAL_SUPPLY_TEMPERATURE),
                         HEAT_SOURCE_ACTUAL_SUPPLY_TEMPERATURE, StateMappers::temperature));

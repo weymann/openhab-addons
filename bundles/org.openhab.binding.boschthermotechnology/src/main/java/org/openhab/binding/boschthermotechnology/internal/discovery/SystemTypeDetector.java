@@ -67,8 +67,8 @@ public class SystemTypeDetector {
                 logger.debug("Gateway {} system type resolved via {} to {}", gatewayId, SYSTEM_TYPE, detected);
                 return detected;
             }
-            logger.debug("Gateway {} value at {} not recognized as boiler/heat-pump, falling back to {}", gatewayId,
-                    SYSTEM_TYPE, HEAT_SOURCE_TYPE);
+            logger.debug("Gateway {} value '{}' at {} not recognized as boiler/heat-pump, falling back to {}",
+                    gatewayId, valueOf(systemTypeResource.get()), SYSTEM_TYPE, HEAT_SOURCE_TYPE);
         } else {
             logger.debug("Gateway {} has no {} resource, falling back to {}", gatewayId, SYSTEM_TYPE, HEAT_SOURCE_TYPE);
         }
@@ -77,7 +77,9 @@ public class SystemTypeDetector {
                 HEAT_SOURCE_TYPE);
         SystemType fallbackDetected = SystemType.UNKNOWN;
         if (heatSourceTypeResource.isPresent()) {
-            fallbackDetected = fromHeatSourceType(valueOf(heatSourceTypeResource.get()));
+            String rawValue = valueOf(heatSourceTypeResource.get());
+            fallbackDetected = fromHeatSourceType(rawValue);
+            logger.debug("Gateway {} raw value '{}' at {}", gatewayId, rawValue, HEAT_SOURCE_TYPE);
         }
         logger.debug("Gateway {} system type resolved via {} fallback to {}", gatewayId, HEAT_SOURCE_TYPE,
                 fallbackDetected);

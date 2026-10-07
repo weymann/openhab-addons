@@ -140,3 +140,5 @@ sequenceDiagram
 _See `docs/changes/energy-monitoring-system-type-gating/` for the full proposal, delta spec, and
 task checklist this ADR was written for. Builds on ADR-006 (discovery algorithm) and ADR-009
 (the incident this change's root cause was first only partially fixed by)._
+
+_Amended by ADR-012: the compressor/e-heater things are additionally gated by a probe of their own recording resource._

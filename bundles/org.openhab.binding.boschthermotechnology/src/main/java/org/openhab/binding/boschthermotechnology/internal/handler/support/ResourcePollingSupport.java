@@ -66,7 +66,15 @@ public class ResourcePollingSupport {
     private final List<ChannelResourceBinding> bindings;
     private final Map<String, ChannelResourceBinding> bindingsByChannelId;
 
+    /**
+     * ADR-011: delays (seconds) after a write at which the bound resources are read back. The first
+     * one shows the outcome quickly, the second catches heat pumps that apply a change slowly
+     * (observed ~10 s for a DHW charge deactivation).
+     */
+    private static final List<Long> POLL_AFTER_WRITE_DELAYS_SECONDS = List.of(2L, 10L);
+
     private @Nullable ScheduledFuture<?> pollingFuture;
+    private @Nullable ScheduledExecutorService scheduler;
 
     public ResourcePollingSupport(BiConsumer<String, State> stateUpdater, ThingStatusUpdater statusUpdater,
             PointTAccessProvider accessProvider, String gatewayId, List<ChannelResourceBinding> bindings) {
@@ -90,6 +98,9 @@ public class ResourcePollingSupport {
      */
     public void start(ScheduledExecutorService scheduler, int refreshIntervalSeconds) {
         stop();
+        this.scheduler = scheduler;
+        logger.debug("Starting polling of gateway {} every {} s for {} bindings: {}", gatewayId, refreshIntervalSeconds,
+                bindings.size(), bindings.stream().map(ChannelResourceBinding::resourcePath).toList());
         pollingFuture = scheduler.scheduleWithFixedDelay(this::poll, 0, refreshIntervalSeconds, TimeUnit.SECONDS);
     }
 
@@ -100,6 +111,7 @@ public class ResourcePollingSupport {
             future.cancel(true);
         }
         pollingFuture = null;
+        scheduler = null;
     }
 
     /**
@@ -145,7 +157,7 @@ public class ResourcePollingSupport {
      * branch on the declared type instead of guessing from the value's JSON shape.
      */
     @SuppressWarnings("null")
-    public void poll() {
+    public synchronized void poll() {
         String accessToken;
         PointTApiClient apiClient;
         try {
@@ -168,10 +180,24 @@ public class ResourcePollingSupport {
         for (ChannelResourceBinding binding : bindings) {
             try {
                 ResourceDto resource = apiClient.getResource(accessToken, gatewayId, binding.resourcePath());
-                JsonElement value = resource.value;
+                // refEnum list resources carry their entries in "references" instead of "value"
+                JsonElement value = resource.value != null ? resource.value : resource.references;
                 String type = resource.type;
-                stateUpdater.accept(binding.channelId(), value == null ? UnDefType.NULL
-                        : binding.stateReader().apply(new ResourceValue(type == null ? "" : type, value)));
+                State newState;
+                if (value == null) {
+                    // Diagnostics: the gateway answered successfully but the envelope carries no
+                    // "value" - PointTApiClient.getResource() already logged the raw body at DEBUG.
+                    logger.debug(
+                            "Resource {} (channel {}) answered without a value (type='{}', writeable={}), "
+                                    + "reporting NULL",
+                            binding.resourcePath(), binding.channelId(), type, resource.writeable);
+                    newState = UnDefType.NULL;
+                } else {
+                    newState = binding.stateReader().apply(new ResourceValue(type == null ? "" : type, value));
+                }
+                logger.trace("Poll {}: channel={} type={} value={} -> state={}", binding.resourcePath(),
+                        binding.channelId(), type, value, newState);
+                stateUpdater.accept(binding.channelId(), newState);
                 succeeded++;
             } catch (PointTAuthException e) {
                 // ADR-009: HTTP 401 (the only status that still reaches this catch - see the class
@@ -206,6 +232,8 @@ public class ResourcePollingSupport {
             }
         }
 
+        logger.debug("Poll cycle for gateway {} finished: {}/{} bindings succeeded", gatewayId, succeeded,
+                bindings.size());
         if (succeeded > 0) {
             statusUpdater.updateStatus(ThingStatus.ONLINE, ThingStatusDetail.NONE, null);
         } else {
@@ -228,13 +256,13 @@ public class ResourcePollingSupport {
     public void handleCommand(String channelId, Command command) {
         ChannelResourceBinding binding = bindingsByChannelId.get(channelId);
         if (binding == null) {
-            logger.debug("Ignoring command for unknown channel {}", channelId);
+            logger.debug("Ignoring command {} for unknown channel {}", command, channelId);
             return;
         }
 
         Function<Command, JsonElement> writer = binding.commandWriter();
         if (writer == null) {
-            logger.debug("Ignoring command for read-only channel {}", channelId);
+            logger.debug("Ignoring command {} for read-only channel {}", command, channelId);
             return;
         }
 
@@ -246,16 +274,38 @@ public class ResourcePollingSupport {
             return;
         }
 
+        logger.debug("Command {} for channel {} -> PUT {} value={}", command, channelId, binding.resourcePath(),
+                jsonValue);
         try {
             String accessToken = accessProvider.getValidAccessToken();
             accessProvider.getApiClient().putResource(accessToken, gatewayId, binding.resourcePath(), jsonValue);
+            logger.debug("Write of {} to {} accepted by the gateway, reading back after {} s", jsonValue,
+                    binding.resourcePath(), POLL_AFTER_WRITE_DELAYS_SECONDS);
         } catch (PointTAuthException e) {
+            // ADR-011: a failed write no longer pushes the Thing OFFLINE - the regular poll owns the
+            // Thing status exclusively. The token is still invalidated since a 401 means it is dead.
             accessProvider.invalidateAccessToken();
-            logger.debug("Access token rejected while writing {}: {}", binding.resourcePath(), e.getMessage());
-            statusUpdater.updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+            logger.warn("Access token rejected while writing {} to {}: {}", jsonValue, binding.resourcePath(),
+                    e.getMessage());
         } catch (PointTApiException e) {
-            logger.warn("Could not write resource {}: {}", binding.resourcePath(), e.getMessage());
-            statusUpdater.updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+            logger.warn("Could not write {} to resource {} (HTTP {}): {}", jsonValue, binding.resourcePath(),
+                    e.getHttpStatus(), e.getMessage());
+        }
+
+        // ADR-011: always read back afterwards, also after a failed write - so the Item reflects what
+        // the gateway really holds instead of keeping the optimistic command state until the next
+        // regular poll.
+        schedulePollAfterWrite();
+    }
+
+    private void schedulePollAfterWrite() {
+        ScheduledExecutorService currentScheduler = scheduler;
+        if (currentScheduler == null) {
+            logger.debug("No scheduler available (polling not started) - skipping read-back after write");
+            return;
+        }
+        for (Long delay : POLL_AFTER_WRITE_DELAYS_SECONDS) {
+            currentScheduler.schedule(this::poll, delay, TimeUnit.SECONDS);
         }
     }
 }
