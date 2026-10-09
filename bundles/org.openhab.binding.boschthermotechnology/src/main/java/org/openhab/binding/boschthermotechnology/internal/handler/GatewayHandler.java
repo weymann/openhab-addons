@@ -185,9 +185,10 @@ public class GatewayHandler extends BaseBridgeHandler implements PointTAccessPro
     }
 
     private List<ChannelResourceBinding> systemChannelBindings() {
-        // wire spellings taken from the vendor app's SeasonOptimizerMode enum; case is tolerated on read
-        OptionMapping seasonMode = OptionMapping.ofWireValues(CHANNEL_SYSTEM_SEASON_OPTIMIZER_MODE, "auto", "idle",
-                "heating", "cooling");
+        // wire values observed live (2026-10-08): allowedValues ["off","automatic","forcedHeat"];
+        // case is tolerated on read
+        OptionMapping seasonMode = OptionMapping.ofWireValues(CHANNEL_SYSTEM_SEASON_OPTIMIZER_MODE, "off", "automatic",
+                "forcedHeat");
         return List.of(
                 ChannelResourceBinding.readOnly(CHANNEL_SYSTEM_OUTDOOR_TEMPERATURE, OUTDOOR_TEMPERATURE,
                         StateMappers::temperature),

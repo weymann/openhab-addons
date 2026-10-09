@@ -17,8 +17,10 @@ import static org.junit.jupiter.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CONFIG_GATEWAY_ID;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.AWAY_MODE_ENABLED;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.OUTDOOR_TEMPERATURE;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_ACCOUNT;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_GATEWAY;
@@ -34,7 +36,9 @@ import org.openhab.binding.boschthermotechnology.internal.api.PointTApiException
 import org.openhab.binding.boschthermotechnology.internal.dto.ResourceDto;
 import org.openhab.binding.boschthermotechnology.internal.mock.CallbackMock;
 import org.openhab.core.config.core.Configuration;
+import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.thing.Bridge;
+import org.openhab.core.thing.ChannelUID;
 import org.openhab.core.thing.ThingStatus;
 import org.openhab.core.thing.ThingUID;
 import org.openhab.core.thing.binding.builder.BridgeBuilder;
@@ -145,6 +149,41 @@ class GatewayHandlerTest {
             fail("Child discovery scan was not triggered despite the bridge reaching ONLINE");
         }
         assertEquals(1, scanCount.get());
+    }
+
+    /**
+     * Regression for the live finding of 2026-10-08: the gateway's channels live in the channel groups
+     * {@code system}/{@code notifications} (thing-types.xml), but the handler used the bare channel ids,
+     * so every polled value was dropped silently. States must arrive on the group-qualified channels.
+     */
+    @Test
+    void polledValuesArriveOnGroupQualifiedChannels() throws Exception {
+        when(apiClient.getResource(any(), any(), any()))
+                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(11.2)));
+
+        handler.initialize();
+        callback.waitForOnline();
+
+        for (String[] channel : new String[][] { { "system", "outdoor-temperature" }, { "system", "away-mode-enabled" },
+                { "system", "silent-mode-enabled" }, { "system", "season-optimizer-mode" },
+                { "system", "holiday-mode-active" }, { "notifications", "active" } }) {
+            String uid = new ChannelUID(GATEWAY_UID, channel[0], channel[1]).getAsString();
+            if (callback.getState(uid) == null) {
+                fail("No state update arrived on " + uid);
+            }
+        }
+    }
+
+    @Test
+    void commandOnGroupQualifiedChannelIsWrittenToTheGateway() throws Exception {
+        when(apiClient.getResource(any(), any(), any()))
+                .thenReturn(new ResourceDto("x", "stringValue", 1, new JsonPrimitive("off")));
+        handler.initialize();
+        callback.waitForOnline();
+
+        handler.handleCommand(new ChannelUID(GATEWAY_UID, "system", "away-mode-enabled"), OnOffType.ON);
+
+        verify(apiClient).putResource(eq("token"), eq("gw1"), eq(AWAY_MODE_ENABLED), any());
     }
 
     @Test

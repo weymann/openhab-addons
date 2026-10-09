@@ -17,12 +17,20 @@ import static org.openhab.binding.boschthermotechnology.internal.BoschThermotech
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_DHW_OPERATION_MODE;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_DHW_REDUCE_TEMP_ON_ALARM;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_DHW_SINGLE_CHARGE_SETPOINT;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_HC_BOOST_DURATION;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_HC_BOOST_MODE;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_HC_BOOST_REMAINING_TIME;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_HC_BOOST_TEMPERATURE;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_HC_MANUAL_ROOM_SETPOINT;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_HEAT_SOURCE_ACTUAL_SUPPLY_TEMPERATURE;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_HEAT_SOURCE_CH_STATUS;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_HEAT_SOURCE_NUMBER_OF_STARTS;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_HEAT_SOURCE_RETURN_TEMPERATURE;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_HEAT_SOURCE_WORKING_TIME_TOTAL_SYSTEM;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.BOOST_DURATION_TEMPLATE;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.BOOST_MODE_TEMPLATE;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.BOOST_REMAINING_TIME_TEMPLATE;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.BOOST_TEMPERATURE_TEMPLATE;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.DHW_CHARGE_DURATION_TEMPLATE;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.DHW_CHARGE_TEMPLATE;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.DHW_CIRCUITS_LIST;
@@ -40,10 +48,8 @@ import static org.openhab.binding.boschthermotechnology.internal.BoschThermotech
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
@@ -53,10 +59,10 @@ import org.openhab.binding.boschthermotechnology.internal.api.PointTAuthExceptio
 import org.openhab.binding.boschthermotechnology.internal.config.SubThingConfiguration;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ChannelResourceBinding;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.CommandWriters;
+import org.openhab.binding.boschthermotechnology.internal.handler.support.OptionMapping;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ResourcePollingSupport;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ResourceValue;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.StateMappers;
-import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.Channel;
 import org.openhab.core.thing.ChannelUID;
@@ -74,7 +80,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.gson.JsonElement;
-import com.google.gson.JsonPrimitive;
 
 /**
  * The {@link HeatpumpHandler} represents the heating circuits, DHW circuits, and heat source(s)
@@ -117,14 +122,13 @@ public class HeatpumpHandler extends BaseThingHandler {
     private static final String ON_OFF_OFF_TOKEN = "off";
 
     /**
-     * Bidirectional mapping between the {@code dhw-operation-mode} channel's Number codes (see the
-     * {@code option} values in {@code thing-types.xml}) and the String values the PointT API
-     * actually reports/expects - unchanged from the pre-ADR-006 {@code GatewayHandler}.
+     * Mapping between the {@code dhw-operation-mode} channel's Number codes (see the {@code option}
+     * values in {@code thing-types.xml}) and the wire values the gateway reports: observed live
+     * (2026-10-08) {@code allowedValues} are {@code ["Off","low","high","ownprogram","eco"]}. Reading is
+     * case-insensitive, writing reuses the spelling last reported (see {@link OptionMapping}).
      */
-    private static final Map<Integer, String> DHW_OPERATION_MODE_TO_API_VALUE = Map.of(0, "Off", 1, "Eco+", 2, "Eco", 3,
-            "Comfort", 4, "Auto");
-    private static final Map<String, Integer> DHW_OPERATION_MODE_TO_CODE = DHW_OPERATION_MODE_TO_API_VALUE.entrySet()
-            .stream().collect(Collectors.toMap(Map.Entry::getValue, Map.Entry::getKey));
+    private final OptionMapping dhwOperationMode = OptionMapping.ofWireValues("dhw-operation-mode", "Off", "low",
+            "high", "ownprogram", "eco");
 
     private final Logger logger = LoggerFactory.getLogger(HeatpumpHandler.class);
 
@@ -287,6 +291,24 @@ public class HeatpumpHandler extends BaseThingHandler {
         addChannel(channels, groupId, CHANNEL_HC_MANUAL_ROOM_SETPOINT, "Number:Temperature", "manual-room-setpoint");
         bindings.add(ChannelResourceBinding.readWrite(groupChannelId(groupId, CHANNEL_HC_MANUAL_ROOM_SETPOINT),
                 MANUAL_ROOM_SETPOINT_TEMPLATE.formatted(circuitId), StateMappers::temperature, CommandWriters::number));
+
+        // Heating boost (the vendor app's "Boost" button): boostMode is a "on"/"off" String resource like
+        // awayMode; duration/temperature are numeric and writable, remaining time is read-only. The unit of
+        // duration and remaining time is not confirmed yet (the gateway reports it as unitOfMeasure in the
+        // resource, see the TRACE log), so both are plain Number channels reporting the raw gateway value.
+        addChannel(channels, groupId, CHANNEL_HC_BOOST_MODE, "Switch", "heating-boost-mode");
+        addChannel(channels, groupId, CHANNEL_HC_BOOST_DURATION, "Number", "heating-boost-duration");
+        addChannel(channels, groupId, CHANNEL_HC_BOOST_TEMPERATURE, "Number:Temperature", "heating-boost-temperature");
+        addChannel(channels, groupId, CHANNEL_HC_BOOST_REMAINING_TIME, "Number", "heating-boost-remaining-time");
+        bindings.add(ChannelResourceBinding.readWrite(groupChannelId(groupId, CHANNEL_HC_BOOST_MODE),
+                BOOST_MODE_TEMPLATE.formatted(circuitId), StateMappers::onOff,
+                CommandWriters.onOffTokens(ON_OFF_ON_TOKEN, ON_OFF_OFF_TOKEN)));
+        bindings.add(ChannelResourceBinding.readWrite(groupChannelId(groupId, CHANNEL_HC_BOOST_DURATION),
+                BOOST_DURATION_TEMPLATE.formatted(circuitId), StateMappers::count, CommandWriters::number));
+        bindings.add(ChannelResourceBinding.readWrite(groupChannelId(groupId, CHANNEL_HC_BOOST_TEMPERATURE),
+                BOOST_TEMPERATURE_TEMPLATE.formatted(circuitId), StateMappers::temperature, CommandWriters::number));
+        bindings.add(ChannelResourceBinding.readOnly(groupChannelId(groupId, CHANNEL_HC_BOOST_REMAINING_TIME),
+                BOOST_REMAINING_TIME_TEMPLATE.formatted(circuitId), StateMappers::count));
     }
 
     private void addDhwCircuit(List<Channel> channels, List<ChannelResourceBinding> bindings, String groupId,
@@ -364,25 +386,11 @@ public class HeatpumpHandler extends BaseThingHandler {
     // a @ParameterizedTest, per rules/testing-rules.md, without going through the full HTTP poll
     // cycle just to test a pure conversion.
     State toDhwOperationModeState(ResourceValue resource) {
-        String apiValue = resource.value().getAsString();
-        Integer code = DHW_OPERATION_MODE_TO_CODE.get(apiValue);
-        if (code == null) {
-            logger.debug("Unknown DHW operation mode value '{}' reported by gateway", apiValue);
-            return UnDefType.UNDEF;
-        }
-        return new DecimalType(code);
+        return dhwOperationMode.toState(resource);
     }
 
     JsonElement toDhwOperationModeJson(Command command) {
-        if (!(command instanceof DecimalType decimal)) {
-            throw new IllegalArgumentException(
-                    "Unsupported command type " + command.getClass().getSimpleName() + " for dhw-operation-mode");
-        }
-        String apiValue = DHW_OPERATION_MODE_TO_API_VALUE.get(decimal.intValue());
-        if (apiValue == null) {
-            throw new IllegalArgumentException("Unknown DHW operation mode code " + decimal.intValue());
-        }
-        return new JsonPrimitive(apiValue);
+        return dhwOperationMode.toJson(command);
     }
 
     @Override

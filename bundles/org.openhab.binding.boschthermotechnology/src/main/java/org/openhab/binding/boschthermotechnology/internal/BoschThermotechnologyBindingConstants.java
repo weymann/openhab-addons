@@ -86,18 +86,28 @@ public class BoschThermotechnologyBindingConstants {
      */
     public static final String CONFIG_AUTH_URL = "authUrl";
 
-    // Channel ids - gateway system group
-    public static final String CHANNEL_SYSTEM_OUTDOOR_TEMPERATURE = "outdoor-temperature";
-    public static final String CHANNEL_SYSTEM_AWAY_MODE_ENABLED = "away-mode-enabled";
-    public static final String CHANNEL_SYSTEM_SILENT_MODE_ENABLED = "silent-mode-enabled";
-    public static final String CHANNEL_SYSTEM_SEASON_OPTIMIZER_MODE = "season-optimizer-mode";
-    public static final String CHANNEL_SYSTEM_HOLIDAY_MODE_ACTIVE = "holiday-mode-active";
+    // Channel group ids of the gateway bridge (see thing-types.xml). The gateway's channels are always
+    // addressed as "<group>#<channel>" (the format ChannelUID#getId() returns for grouped channels) -
+    // using the bare channel id silently updates a channel that does not exist.
+    public static final String GROUP_GATEWAY_SYSTEM = "system";
+    public static final String GROUP_GATEWAY_NOTIFICATIONS = "notifications";
 
-    // Channel ids - gateway notifications group
-    public static final String CHANNEL_NOTIFICATIONS_ACTIVE = "active";
+    // Channel ids - gateway system group (group-qualified)
+    public static final String CHANNEL_SYSTEM_OUTDOOR_TEMPERATURE = GROUP_GATEWAY_SYSTEM + "#outdoor-temperature";
+    public static final String CHANNEL_SYSTEM_AWAY_MODE_ENABLED = GROUP_GATEWAY_SYSTEM + "#away-mode-enabled";
+    public static final String CHANNEL_SYSTEM_SILENT_MODE_ENABLED = GROUP_GATEWAY_SYSTEM + "#silent-mode-enabled";
+    public static final String CHANNEL_SYSTEM_SEASON_OPTIMIZER_MODE = GROUP_GATEWAY_SYSTEM + "#season-optimizer-mode";
+    public static final String CHANNEL_SYSTEM_HOLIDAY_MODE_ACTIVE = GROUP_GATEWAY_SYSTEM + "#holiday-mode-active";
+
+    // Channel ids - gateway notifications group (group-qualified)
+    public static final String CHANNEL_NOTIFICATIONS_ACTIVE = GROUP_GATEWAY_NOTIFICATIONS + "#active";
 
     // Channel ids - heatpump / heating-circuit-{n} group
     public static final String CHANNEL_HC_MANUAL_ROOM_SETPOINT = "manual-room-setpoint";
+    public static final String CHANNEL_HC_BOOST_MODE = "boost-mode";
+    public static final String CHANNEL_HC_BOOST_DURATION = "boost-duration";
+    public static final String CHANNEL_HC_BOOST_TEMPERATURE = "boost-temperature";
+    public static final String CHANNEL_HC_BOOST_REMAINING_TIME = "boost-remaining-time";
 
     // Channel ids - heatpump / dhw-circuit-{n} group
     public static final String CHANNEL_DHW_CHARGE_DURATION = "charge-duration";
@@ -206,6 +216,10 @@ public class BoschThermotechnologyBindingConstants {
          * generalizing the single hardcoded hc1/dhw1 paths this binding used before ADR-006.
          */
         public static final String MANUAL_ROOM_SETPOINT_TEMPLATE = "/heatingCircuits/%s/manualRoomSetpoint";
+        public static final String BOOST_MODE_TEMPLATE = "/heatingCircuits/%s/boostMode";
+        public static final String BOOST_DURATION_TEMPLATE = "/heatingCircuits/%s/boostDuration";
+        public static final String BOOST_TEMPERATURE_TEMPLATE = "/heatingCircuits/%s/boostTemperature";
+        public static final String BOOST_REMAINING_TIME_TEMPLATE = "/heatingCircuits/%s/boostRemainingTime";
         public static final String DHW_CHARGE_DURATION_TEMPLATE = "/dhwCircuits/%s/chargeDuration";
         public static final String DHW_SINGLE_CHARGE_SETPOINT_TEMPLATE = "/dhwCircuits/%s/singleChargeSetpoint";
         public static final String DHW_OPERATION_MODE_TEMPLATE = "/dhwCircuits/%s/operationMode";

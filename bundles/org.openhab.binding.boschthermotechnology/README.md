@@ -115,7 +115,7 @@ Use the group id together with the channel id (`<group>#<channel>`) when linking
 | `system` | `outdoor-temperature` | Number:Temperature | R | Outdoor temperature reported by the gateway. |
 | `system` | `away-mode-enabled` | Switch | RW | Enables or disables away mode for the whole gateway. |
 | `system` | `silent-mode-enabled` | Switch | RW | Enables or disables silent (noise-reduced) mode for the whole gateway. |
-| `system` | `season-optimizer-mode` | Number | RW | Season optimizer mode: 0 = Auto, 1 = Idle, 2 = Heating, 3 = Cooling (names from the vendor app, wire spelling not yet confirmed live). |
+| `system` | `season-optimizer-mode` | Number | RW | Season optimizer mode: 0 = Off, 1 = Automatic, 2 = Forced heating (wire values `off`/`automatic`/`forcedHeat`, confirmed live). |
 | `system` | `holiday-mode-active` | Switch | R | ON while at least one holiday mode is active (list shape assumed, not yet confirmed live). |
 | `notifications` | `active` | Number | R | Number of active notifications/faults (list shape assumed, not yet confirmed live). |
 
@@ -130,9 +130,13 @@ The circuit id in the group name comes from the gateway itself, not from list po
 | Channel Group | Channel ID | Type | Read/Write | Description |
 |---------------|-----------|------|------------|--------------|
 | `heating-circuit-<circuitId>` | `manual-room-setpoint` | Number:Temperature | RW | Manual room setpoint of this heating circuit (5–30 °C). |
+| `heating-circuit-<circuitId>` | `boost-mode` | Switch | RW | Heating boost of this heating circuit (the vendor app's "Boost" function); wire values `on`/`off`. |
+| `heating-circuit-<circuitId>` | `boost-duration` | Number | RW | Boost duration, raw value in the unit reported by the gateway (not yet confirmed live). |
+| `heating-circuit-<circuitId>` | `boost-temperature` | Number:Temperature | RW | Room temperature to be reached during the boost (0.5 °C steps). |
+| `heating-circuit-<circuitId>` | `boost-remaining-time` | Number | R | Remaining time of the running boost, raw value in the unit reported by the gateway. |
 | `dhw-circuit-<circuitId>` | `charge-duration` | Number:Time | RW | Domestic hot water single-charge duration of this DHW circuit (15–2880 min). |
 | `dhw-circuit-<circuitId>` | `single-charge-setpoint` | Number:Temperature | RW | Domestic hot water single-charge temperature setpoint of this DHW circuit (50–70 °C). |
-| `dhw-circuit-<circuitId>` | `operation-mode` | Number | RW | Domestic hot water operation mode of this DHW circuit: `0`=Off, `1`=Eco+, `2`=Eco, `3`=Comfort, `4`=Auto. |
+| `dhw-circuit-<circuitId>` | `operation-mode` | Number | RW | Domestic hot water operation mode of this DHW circuit: `0`=Off, `1`=Low, `2`=High, `3`=Own program, `4`=Eco (wire values `Off`/`low`/`high`/`ownprogram`/`eco`, confirmed live). |
 | `dhw-circuit-<circuitId>` | `charge` | Switch | RW | Starts or stops a domestic hot water instant charge of this DHW circuit. |
 | `dhw-circuit-<circuitId>` | `reduce-temp-on-alarm` | Switch | RW | Reduces the domestic hot water temperature while an alarm is active. |
 | `heat-source-1` | `ch-status` | Switch | R | ON while central heating is active, OFF if the heat source reports `off`. |
@@ -254,7 +258,7 @@ sitemap boschthermotechnology label="Bosch Thermotechnology" {
         Setpoint item=ManualRoomSetpoint minValue=5 maxValue=30 step=0.5
         Setpoint item=DhwSingleChargeSetpoint minValue=50 maxValue=70 step=0.5
         Setpoint item=DhwChargeDuration minValue=15 maxValue=2880 step=15
-        Selection item=DhwOperationMode mappings=[0="Off", 1="Eco+", 2="Eco", 3="Comfort", 4="Auto"]
+        Selection item=DhwOperationMode mappings=[0="Off", 1="Low", 2="High", 3="Own program", 4="Eco"]
         Switch item=DhwCharge
         Text item=HeatSourceChStatus
         Text item=HeatSourceSupplyTemp

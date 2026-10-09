@@ -127,6 +127,26 @@ class HeatpumpHandlerTest {
     }
 
     @Test
+    void heatingCircuitExposesTheBoostChannels() throws Exception {
+        // Arrange
+        when(apiClient.listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST))).thenReturn(List.of("hc1"));
+        when(apiClient.listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST))).thenReturn(List.of("dhw1"));
+        when(apiClient.getResource(any(), any(), any()))
+                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(21.0)));
+
+        // Act
+        handler.initialize();
+
+        // Assert
+        callback.waitForOnline();
+        for (String channel : new String[] { "boost-mode", "boost-duration", "boost-temperature",
+                "boost-remaining-time" }) {
+            assertTrue(handler.getThing().getChannel("heating-circuit-hc1#" + channel) != null,
+                    "Missing heating boost channel " + channel);
+        }
+    }
+
+    @Test
     void whenNoCircuitsAreReportedThenThingGoesOfflineWithoutWipingChannels() throws Exception {
         // Arrange
         when(apiClient.listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST))).thenReturn(List.of());
@@ -244,7 +264,7 @@ class HeatpumpHandlerTest {
     }
 
     @ParameterizedTest
-    @CsvSource({ "0, Off", "1, Eco+", "2, Eco", "3, Comfort", "4, Auto" })
+    @CsvSource({ "0, Off", "1, low", "2, high", "3, ownprogram", "4, eco" })
     void dhwOperationModeCodeMapsToApiValueAndBack(int code, String apiValue) {
         // Act
         JsonElement written = handler.toDhwOperationModeJson(new DecimalType(code));
