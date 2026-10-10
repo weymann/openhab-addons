@@ -137,8 +137,22 @@ Consequences of that evidence:
 - `dhw-circuit-<id>#charge-remaining-time` is added for `dhwCircuits/{id}/chargeRemainingTime`.
 - The `ch-status` channel keeps its path and its ADR-014 absence handling; the "wrong path" question
   is closed.
+- `heating-circuit-<id>#boost-temperature` keeps its path and its ADR-014 absence handling too: the
+  app has a real endpoint for it (`PointtService.getCurrentBoostTemperature()`, `FloatValue`, plus a
+  `PutFloatModel` write) and simply hides the temperature field when the gateway sends no value
+  (`SharedProviderMapper.mapCentralHeatingBoostModel`: `setShouldShowTemperature(min < max &&
+  boostTemperature.getValue() != null)`). A gateway without a boost target temperature - the tested
+  K40 heat pump - therefore shows no field in the app and `UNDEF` here, which is the expected state
+  rather than a defect. Its write shape was never in question: `CommandWriters::number` already
+  produces the `{"value": <float>}` payload `PutFloatModel` expects.
 - A zone thermostat child lock is the only on/off write left unconfirmed: `PointtService` has no
   `childLock` endpoint at all, so no app evidence exists for it.
+- `heat-source-<n>#compressor-status` is added for `/heatSources/compressor/status` - the live state
+  the app displays on its "My Heat Pump" overview (`MyHeatPumpOverviewBulkResource.CompressorStatus`
+  with `business/entity/myheatpump/CompressorStatus`: `off`, `heating`, `cooling`, `dhw`, `pool`,
+  `pool_heat`, `defrost`, `alarm`). On a heat pump this is the meaningful "what is it doing right now"
+  channel; `ch-status` remains the boiler-oriented flag the device does not serve, so it stays
+  `UNDEF` while the compressor state carries the information.
 
 ### Open Questions
 

@@ -158,7 +158,8 @@ The circuit id in the group name comes from the gateway itself, not from list po
 | `dhw-circuit-<circuitId>` | `operation-mode` | Number | RW | Domestic hot water operation mode of this DHW circuit: `0`=Off, `1`=Low, `2`=High, `3`=Own program, `4`=Eco (wire values `Off`/`low`/`high`/`ownprogram`/`eco`, confirmed live). |
 | `dhw-circuit-<circuitId>` | `charge` | Switch | RW | Starts or stops a domestic hot water instant charge of this DHW circuit. |
 | `dhw-circuit-<circuitId>` | `reduce-temp-on-alarm` | Switch | RW | Reduces the domestic hot water temperature while an alarm is active. |
-| `heat-source-1` | `ch-status` | Switch | R | ON while central heating is active, OFF if the heat source reports `off`. The tested heat pump answers HTTP 404 for this resource, so the channel reports `UNDEF` there. |
+| `heat-source-1` | `ch-status` | Switch | R | ON while central heating is active, OFF if the heat source reports `off`. This is a boiler-oriented resource: the tested heat pump answers HTTP 404 for it, so the channel reports `UNDEF` there — use `compressor-status` instead. |
+| `heat-source-1` | `compressor-status` | Number | R | What the compressor is currently doing: `0`=Off, `1`=Heating, `2`=Cooling, `3`=Domestic hot water, `4`=Pool, `5`=Pool heating, `6`=Defrost, `7`=Alarm (wire values `off`/`heating`/`cooling`/`dhw`/`pool`/`pool_heat`/`defrost`/`alarm`). This is the live state the vendor app shows for a heat pump. |
 | `heat-source-1` | `actual-supply-temperature` | Number:Temperature | R | Actual supply (flow) temperature of the heat source. |
 | `heat-source-1` | `return-temperature` | Number:Temperature | R | Return temperature of the heat source. |
 | `heat-source-1` | `number-of-starts` | Number | R | Number of times the heat source has started. |

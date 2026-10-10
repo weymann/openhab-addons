@@ -121,6 +121,7 @@ public class BoschThermotechnologyBindingConstants {
 
     // Channel ids - heatpump / heat-source-{n} group
     public static final String CHANNEL_HEAT_SOURCE_CH_STATUS = "ch-status";
+    public static final String CHANNEL_HEAT_SOURCE_COMPRESSOR_STATUS = "compressor-status";
     public static final String CHANNEL_HEAT_SOURCE_ACTUAL_SUPPLY_TEMPERATURE = "actual-supply-temperature";
     public static final String CHANNEL_HEAT_SOURCE_RETURN_TEMPERATURE = "return-temperature";
     public static final String CHANNEL_HEAT_SOURCE_NUMBER_OF_STARTS = "number-of-starts";
@@ -236,6 +237,7 @@ public class BoschThermotechnologyBindingConstants {
          */
         public static final String HEAT_SOURCE_ID_DEFAULT = "1";
         public static final String HEAT_SOURCE_CH_STATUS = "/heatSources/chStatus";
+        public static final String HEAT_SOURCE_COMPRESSOR_STATUS = "/heatSources/compressor/status";
         public static final String HEAT_SOURCE_ACTUAL_SUPPLY_TEMPERATURE = "/heatSources/actualSupplyTemperature";
         public static final String HEAT_SOURCE_RETURN_TEMPERATURE = "/heatSources/returnTemperature";
         public static final String HEAT_SOURCE_NUMBER_OF_STARTS = "/heatSources/numberOfStarts";

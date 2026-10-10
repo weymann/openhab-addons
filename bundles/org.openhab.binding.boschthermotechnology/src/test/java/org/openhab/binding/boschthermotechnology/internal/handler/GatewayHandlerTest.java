@@ -91,6 +91,25 @@ class GatewayHandlerTest {
         handler = createHandler();
         when(accountHandler.getApiClient()).thenReturn(apiClient);
         when(accountHandler.getValidAccessToken()).thenReturn("token");
+        // GatewayHandler.fetchGatewayProperties() reads serialId/firmware/hardware through
+        // getResource(), not through the polling path's tryGetResource(); without this stub the mock
+        // returns null and the scheduled metadata refresh dies with an NPE, which shows up as executor
+        // WARN noise in every test of this class.
+        when(apiClient.getResource(any(), any(), any()))
+                .thenReturn(new ResourceDto("x", "stringValue", 0, new JsonPrimitive("test-value")));
+    }
+
+    /**
+     * Stubs every resource to answer the same String value. Two paths need an exception, because a
+     * String is not a valid answer for them: the outdoor temperature is read as a number (a String
+     * would make its reader throw, which the poll loop reports as a WARN), so it gets a float value.
+     * The specific stubbing must come after the catch-all one - Mockito uses the last matching stub.
+     */
+    private void givenEveryResourceAnswersString(String value) throws Exception {
+        when(apiClient.tryGetResource(any(), any(), any()))
+                .thenReturn(Optional.of(new ResourceDto("x", "stringValue", 1, new JsonPrimitive(value))));
+        when(apiClient.tryGetResource(any(), any(), eq(OUTDOOR_TEMPERATURE)))
+                .thenReturn(Optional.of(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(12.3))));
     }
 
     @AfterEach
@@ -178,8 +197,7 @@ class GatewayHandlerTest {
 
     @Test
     void commandOnGroupQualifiedChannelIsWrittenToTheGateway() throws Exception {
-        when(apiClient.tryGetResource(any(), any(), any()))
-                .thenReturn(Optional.of(new ResourceDto("x", "stringValue", 1, new JsonPrimitive("off"))));
+        givenEveryResourceAnswersString("off");
         handler.initialize();
         callback.waitForOnline();
 
@@ -196,8 +214,7 @@ class GatewayHandlerTest {
     @Test
     void silentModeAutoIsReportedAsOn() throws Exception {
         // Arrange
-        when(apiClient.tryGetResource(any(), any(), any()))
-                .thenReturn(Optional.of(new ResourceDto("x", "stringValue", 1, new JsonPrimitive("auto"))));
+        givenEveryResourceAnswersString("auto");
 
         // Act
         handler.initialize();
@@ -216,8 +233,7 @@ class GatewayHandlerTest {
     @Test
     void silentModeCommandIsWrittenAsStringToken() throws Exception {
         // Arrange
-        when(apiClient.tryGetResource(any(), any(), any()))
-                .thenReturn(Optional.of(new ResourceDto("x", "stringValue", 1, new JsonPrimitive("off"))));
+        givenEveryResourceAnswersString("off");
         handler.initialize();
         callback.waitForOnline();
 

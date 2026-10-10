@@ -168,6 +168,41 @@ class HeatpumpHandlerTest {
     }
 
     @Test
+    void heatSourceExposesTheCompressorStatusChannel() throws Exception {
+        // Arrange
+        when(apiClient.listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST))).thenReturn(List.of("hc1"));
+        when(apiClient.listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST))).thenReturn(List.of("dhw1"));
+        when(apiClient.tryGetResource(any(), any(), any()))
+                .thenReturn(Optional.of(new ResourceDto("x", "stringValue", 0, new JsonPrimitive("heating"))));
+
+        // Act
+        handler.initialize();
+
+        // Assert - ADR-014: this is the live state the vendor app shows on its "My Heat Pump" overview,
+        // i.e. the heat-pump counterpart of the boiler-oriented ch-status channel.
+        callback.waitForOnline();
+        assertTrue(handler.getThing().getChannel("heat-source-1#compressor-status") != null,
+                "Missing heat-source compressor-status channel");
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "off, 0", "heating, 1", "cooling, 2", "dhw, 3", "pool, 4", "pool_heat, 5", "defrost, 6", "alarm, 7",
+            "HEATING, 1" })
+    void compressorStatusWireValueMapsToItsNumberCode(String wireValue, int expectedCode) {
+        // ADR-013: an enumeration becomes a Number channel with options - the wire values are the
+        // vendor app's CompressorStatus @SerializedName values; reading is case-insensitive.
+        State read = handler.toCompressorStatusState(new ResourceValue("stringValue", new JsonPrimitive(wireValue)));
+
+        assertEquals(new DecimalType(expectedCode), read);
+    }
+
+    @Test
+    void compressorStatusUnknownWireValueMapsToUndef() {
+        State read = handler.toCompressorStatusState(new ResourceValue("stringValue", new JsonPrimitive("vacation")));
+        assertEquals(org.openhab.core.types.UnDefType.UNDEF, read);
+    }
+
+    @Test
     void whenNoCircuitsAreReportedThenThingGoesOfflineWithoutWipingChannels() throws Exception {
         // Arrange
         when(apiClient.listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST))).thenReturn(List.of());

@@ -79,3 +79,9 @@ The three questions task 6.1 left open were answered from the decompiled MyBuder
       write is a String token).
 - [ ] 7.6 Open: the zone thermostat child lock keeps the JSON-boolean writer - `PointtService` has no
       `childLock` endpoint, so the app offers no evidence for it (`docs/OPEN-QUESTIONS.md`).
+- [x] 7.7 `heat-source-<n>#compressor-status` added for `/heatSources/compressor/status` (`Number`
+      with 8 options, read-only) - the live state the app shows on its "My Heat Pump" overview and the
+      meaningful heat-pump counterpart of the boiler-oriented `ch-status`.
+- [x] 7.8 `boost-temperature` documented as an absent-by-design resource: the app has the endpoint
+      (`FloatValue` read, `PutFloatModel` write) and hides the field when no value arrives
+      (`shouldShowTemperature`), so `UNDEF` on the K40 is expected, not a defect.
