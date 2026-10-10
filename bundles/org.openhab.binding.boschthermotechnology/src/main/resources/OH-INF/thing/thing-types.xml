@@ -29,9 +29,10 @@
 			<parameter name="pasteAuthorizationRedirectUrl" type="text">
 				<label>Authorization Redirect URL</label>
 				<description>
-					One-time setup only: paste the full redirect URL from your browser's address bar here after
-					logging in
-					at SingleKey ID. The value is consumed immediately and never stored.
+					One-time setup only: paste the authorization code printed by the get-auth-code helper script
+					(or the
+					full redirect URL) here after logging in at SingleKey ID. The value is consumed
+					immediately and never stored.
 				</description>
 			</parameter>
 		</config-description>

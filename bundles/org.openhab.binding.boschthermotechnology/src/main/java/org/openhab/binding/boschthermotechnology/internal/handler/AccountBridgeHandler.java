@@ -212,9 +212,10 @@ public class AccountBridgeHandler extends BaseBridgeHandler implements PointTAcc
             logger.debug("Bosch Thermotechnology account '{}' is not authorized yet, see the '{}' config parameter",
                     thing.getUID(), CONFIG_AUTH_URL);
             updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
-                    "Not yet authorized - open the URL in the '" + CONFIG_AUTH_URL + "' configuration parameter in "
-                            + "a browser, log in, then paste the resulting redirect URL into the '"
-                            + CONFIG_PASTE_REDIRECT_URL + "' configuration parameter.");
+                    "Not yet authorized - run the helper script get-auth-code-* from the binding's docs folder with "
+                            + "the URL from the '" + CONFIG_AUTH_URL + "' configuration parameter (or open it in "
+                            + "a browser), log in, then paste the printed code (or the resulting redirect URL) into "
+                            + "the '" + CONFIG_PASTE_REDIRECT_URL + "' configuration parameter.");
         } catch (PointTApiException e) {
             logger.warn("Could not prepare SingleKey ID authorization: {}", e.getMessage());
             updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
@@ -227,20 +228,45 @@ public class AccountBridgeHandler extends BaseBridgeHandler implements PointTAcc
         updateConfiguration(configuration);
     }
 
-    private void completeAuthorization(String pastedRedirectUrl) throws PointTApiException {
-        Map<String, String> queryParams = parseQuery(pastedRedirectUrl);
-        String code = queryParams.get("code");
-        String state = queryParams.get("state");
-        if (code == null || state == null) {
-            throw new PointTApiException("Pasted URL is missing the 'code' or 'state' query parameter");
+    /**
+     * Completes the login with the pasted value. Accepted are the bare authorization code (as
+     * printed by the helper scripts in the {@code docs} folder) and the full redirect URL
+     * ({@code com.buderus.tt.dashtt://app/login?code=...&state=...}). The {@code state} is only
+     * checked when it is available, i.e. when the full URL was pasted.
+     */
+    private void completeAuthorization(String pastedValue) throws PointTApiException {
+        String value = pastedValue.trim();
+        String code;
+        @Nullable
+        String state = null;
+
+        if (value.contains("?") || value.contains("=") || value.contains("://")) {
+            Map<String, String> queryParams = parseQuery(value);
+            String error = queryParams.get("error");
+            if (error != null) {
+                throw new PointTApiException(
+                        "SingleKey ID login failed: " + queryParams.getOrDefault("error_description", error));
+            }
+            String urlCode = queryParams.get("code");
+            if (urlCode == null) {
+                throw new PointTApiException("Pasted URL is missing the 'code' query parameter");
+            }
+            code = urlCode;
+            state = queryParams.get("state");
+        } else {
+            code = value;
+        }
+        if (code.isBlank()) {
+            throw new PointTApiException("Pasted value does not contain an authorization code");
         }
 
         String expectedState = pendingState;
         String codeVerifier = pendingCodeVerifier;
-        if (expectedState == null || codeVerifier == null) {
-            throw new PointTApiException("No authorization attempt is in progress - remove and re-add the bridge");
+        if (codeVerifier == null) {
+            throw new PointTApiException(
+                    "No authorization attempt is in progress - restart the bridge to get a new " + CONFIG_AUTH_URL);
         }
-        if (!expectedState.equals(state)) {
+        if (state != null && expectedState != null && !expectedState.equals(state)) {
             throw new PointTApiException("State mismatch on redirect URL - possible CSRF, aborting login");
         }
 
