@@ -26,6 +26,7 @@ import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.QuantityType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.library.unit.SIUnits;
+import org.openhab.core.library.unit.Units;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.RefreshType;
 
@@ -54,6 +55,43 @@ class CommandWritersTest {
     @Test
     void numberRejectsUnsupportedCommandType() {
         assertThrows(IllegalArgumentException.class, () -> CommandWriters.number(new StringType("nope")));
+    }
+
+    @Test
+    void numberInConvertsAQuantityCommandIntoTheResourceUnit() {
+        // Arrange - ADR-014: boostDuration counts in hours, so a 90 min command must be written as 1.5
+        Function<Command, JsonElement> writer = CommandWriters.numberIn(Units.HOUR);
+
+        // Act
+        JsonElement value = writer.apply(new QuantityType<>(90, Units.MINUTE));
+
+        // Assert
+        assertEquals(1.5, value.getAsDouble());
+    }
+
+    @Test
+    void numberInWritesAPlainNumberUnchanged() {
+        // A DecimalType command carries no unit, so it is interpreted as the resource's own unit.
+        Function<Command, JsonElement> writer = CommandWriters.numberIn(Units.MINUTE);
+
+        assertEquals(60.0, writer.apply(new DecimalType(60)).getAsDouble());
+    }
+
+    @Test
+    void numberInRejectsACommandWhoseUnitCannotBeConverted() {
+        // Arrange
+        Function<Command, JsonElement> writer = CommandWriters.numberIn(Units.HOUR);
+
+        // Act + Assert
+        assertThrows(IllegalArgumentException.class, () -> writer.apply(new QuantityType<>(20, SIUnits.CELSIUS)));
+    }
+
+    @Test
+    void numberInRejectsUnsupportedCommandType() {
+        Function<Command, JsonElement> writer = CommandWriters.numberIn(Units.HOUR);
+
+        assertThrows(IllegalArgumentException.class, () -> writer.apply(new StringType("nope")));
+        assertThrows(IllegalArgumentException.class, () -> writer.apply(RefreshType.REFRESH));
     }
 
     @ParameterizedTest

@@ -60,8 +60,8 @@ The binding therefore ships small helper scripts (in its `docs` folder) that run
 This is required once per account:
 
 1. Add an `account` Bridge. A few seconds later, its `authUrl` configuration parameter contains the SingleKey ID login URL, and the Bridge shows `OFFLINE` ("Not yet authorized").
-2. Copy the value of the `authUrl` parameter.
-3. On a desktop computer that has a browser, run the helper script for your operating system from the binding's `docs` folder (the full source of every script is also listed in [Helper Script Sources](#helper-script-sources) at the end of this document). The script asks for the URL; paste the copied `authUrl` when prompted.
+1. Copy the value of the `authUrl` parameter.
+1. On a desktop computer that has a browser, run the helper script for your operating system from the binding's `docs` folder (the full source of every script is also listed in [Helper Script Sources](#helper-script-sources) at the end of this document). The script asks for the URL; paste the copied `authUrl` when prompted.
 
    | System | Command |
    |--------|---------|
@@ -71,8 +71,8 @@ This is required once per account:
 
    The `-ExecutionPolicy Bypass` option is only needed because PowerShell blocks unsigned script files by default; it applies to this one call only. The same command works in the regular Windows console (`cmd.exe`).
 
-4. Log in with your Bosch/Buderus account in the browser that opens. If the browser asks whether it may open an application, confirm.
-5. The script prints the authorization code and copies it to the clipboard. Paste it into the Bridge's `pasteAuthorizationRedirectUrl` configuration parameter and save.
+1. Log in with your Bosch/Buderus account in the browser that opens. If the browser asks whether it may open an application, confirm.
+1. The script prints the authorization code and copies it to the clipboard. Paste it into the Bridge's `pasteAuthorizationRedirectUrl` configuration parameter and save.
 
 The Bridge goes `ONLINE` once the login succeeds, and stays authorized afterward — the login step is not required again unless the Bridge is removed and re-added.
 
@@ -132,10 +132,10 @@ Use the group id together with the channel id (`<group>#<channel>`) when linking
 |---------------|-----------|------|------------|--------------|
 | `system` | `outdoor-temperature` | Number:Temperature | R | Outdoor temperature reported by the gateway. |
 | `system` | `away-mode-enabled` | Switch | RW | Enables or disables away mode for the whole gateway. |
-| `system` | `silent-mode-enabled` | Switch | RW | Enables or disables silent (noise-reduced) mode for the whole gateway. |
+| `system` | `silent-mode-enabled` | Switch | RW | Enables or disables silent (noise-reduced) mode for the whole gateway. The gateway's `auto` mode is reported as ON, because a Switch cannot express three states. |
 | `system` | `season-optimizer-mode` | Number | RW | Season optimizer mode: 0 = Off, 1 = Automatic, 2 = Forced heating (wire values `off`/`automatic`/`forcedHeat`, confirmed live). |
-| `system` | `holiday-mode-active` | Switch | R | ON while at least one holiday mode is active (list shape assumed, not yet confirmed live). |
-| `notifications` | `active` | Number | R | Number of active notifications/faults (list shape assumed, not yet confirmed live). |
+| `system` | `holiday-mode-active` | Switch | R | ON while at least one holiday mode is active (confirmed live: the resource answers a `values` list, an inactive list carries a single empty entry). |
+| `notifications` | `active` | Number | R | Number of active notifications/faults (confirmed live: the resource answers an `errorList` with a `values` array). |
 
 In addition to the channels above, the `gateway` Thing exposes `serialId`, `firmwareVersion`, and `hardwareVersion` as read-only Thing properties (visible in the Properties panel).
 These are refreshed once a day on their own schedule, independent of `refreshInterval` and the regular channel poll, since this metadata rarely changes.
@@ -149,22 +149,26 @@ The circuit id in the group name comes from the gateway itself, not from list po
 |---------------|-----------|------|------------|--------------|
 | `heating-circuit-<circuitId>` | `manual-room-setpoint` | Number:Temperature | RW | Manual room setpoint of this heating circuit (5–30 °C). |
 | `heating-circuit-<circuitId>` | `boost-mode` | Switch | RW | Heating boost of this heating circuit (the vendor app's "Boost" function); wire values `on`/`off`. |
-| `heating-circuit-<circuitId>` | `boost-duration` | Number | RW | Boost duration, raw value in the unit reported by the gateway (not yet confirmed live). |
-| `heating-circuit-<circuitId>` | `boost-temperature` | Number:Temperature | RW | Room temperature to be reached during the boost (0.5 °C steps). |
-| `heating-circuit-<circuitId>` | `boost-remaining-time` | Number | R | Remaining time of the running boost, raw value in the unit reported by the gateway. |
-| `dhw-circuit-<circuitId>` | `charge-duration` | Number:Time | RW | Domestic hot water single-charge duration of this DHW circuit (15–2880 min). |
+| `heating-circuit-<circuitId>` | `boost-duration` | Number:Time | RW | Length of a heating boost of this heating circuit (the gateway allows 1–8 hours, confirmed live). |
+| `heating-circuit-<circuitId>` | `boost-temperature` | Number:Temperature | RW | Room temperature to be reached during the boost (0.5 °C steps). The tested heat pump answers HTTP 404 for this resource, so the channel reports `UNDEF` there. |
+| `heating-circuit-<circuitId>` | `boost-remaining-time` | Number:Time | R | Remaining time of the currently running boost, `UNDEF` while no boost is running (the resource only exists during a boost, confirmed live). |
+| `dhw-circuit-<circuitId>` | `charge-duration` | Number:Time | RW | Domestic hot water single-charge duration of this DHW circuit (the gateway allows 60–2880 minutes, confirmed live). |
 | `dhw-circuit-<circuitId>` | `single-charge-setpoint` | Number:Temperature | RW | Domestic hot water single-charge temperature setpoint of this DHW circuit (50–70 °C). |
 | `dhw-circuit-<circuitId>` | `operation-mode` | Number | RW | Domestic hot water operation mode of this DHW circuit: `0`=Off, `1`=Low, `2`=High, `3`=Own program, `4`=Eco (wire values `Off`/`low`/`high`/`ownprogram`/`eco`, confirmed live). |
 | `dhw-circuit-<circuitId>` | `charge` | Switch | RW | Starts or stops a domestic hot water instant charge of this DHW circuit. |
 | `dhw-circuit-<circuitId>` | `reduce-temp-on-alarm` | Switch | RW | Reduces the domestic hot water temperature while an alarm is active. |
-| `heat-source-1` | `ch-status` | Switch | R | ON while central heating is active, OFF if the heat source reports `off`. |
+| `heat-source-1` | `ch-status` | Switch | R | ON while central heating is active, OFF if the heat source reports `off`. The tested heat pump answers HTTP 404 for this resource, so the channel reports `UNDEF` there. |
 | `heat-source-1` | `actual-supply-temperature` | Number:Temperature | R | Actual supply (flow) temperature of the heat source. |
 | `heat-source-1` | `return-temperature` | Number:Temperature | R | Return temperature of the heat source. |
 | `heat-source-1` | `number-of-starts` | Number | R | Number of times the heat source has started. |
-| `heat-source-1` | `working-time-total-system` | Number:Time | R | Total working time of the heat source. Unit assumed to be hours, not yet confirmed. |
+| `heat-source-1` | `working-time-total-system` | Number:Time | R | Total working time of the heat source (the gateway reports seconds, the channel converts them to hours). |
 
 Current domestic hot water temperature and heating circuit room temperature are still not available in this binding — their resource paths were not confirmed against a real gateway response yet.
 Cascade installations with more than one heat source are not yet supported — `heat-source-1` is always the only heat-source group, regardless of how many heat sources the gateway actually has.
+
+A channel the gateway does not offer at all is reported as `UNDEF`, logged once at `INFO` and then no longer polled.
+An `UNDEF` on such a channel therefore means "this gateway does not have that resource", not "the binding failed" — the tested K40 heat pump answers HTTP 404 for `heatSources/chStatus` and `heatingCircuits/hc1/boostTemperature`.
+A resource that only exists while its process runs (such as `boostRemainingTime`) keeps being polled and reports `UNDEF` between runs.
 
 ### `pv` Channels
 
@@ -243,6 +247,8 @@ Number:Temperature   OutdoorTemperature      "Outdoor Temperature [%.1f %unit%]"
 Switch                AwayModeEnabled         "Away Mode"                                { channel="boschthermotechnology:gateway:myaccount:mygateway:system#away-mode-enabled" }
 
 Number:Temperature   ManualRoomSetpoint      "Manual Room Setpoint [%.1f %unit%]"      { channel="boschthermotechnology:heatpump:myaccount:mygateway:myheatpump:heating-circuit-hc1#manual-room-setpoint" }
+Number:Time          BoostDuration           "Boost Duration [%.1f %unit%]"            { channel="boschthermotechnology:heatpump:myaccount:mygateway:myheatpump:heating-circuit-hc1#boost-duration" }
+Number:Time          BoostRemainingTime      "Boost Remaining [%.0f %unit%]"           { channel="boschthermotechnology:heatpump:myaccount:mygateway:myheatpump:heating-circuit-hc1#boost-remaining-time" }
 Number:Time          DhwChargeDuration       "DHW Charge Duration [%d %unit%]"         { channel="boschthermotechnology:heatpump:myaccount:mygateway:myheatpump:dhw-circuit-dhw1#charge-duration" }
 Number:Temperature   DhwSingleChargeSetpoint "DHW Single Charge Setpoint [%.1f %unit%]" { channel="boschthermotechnology:heatpump:myaccount:mygateway:myheatpump:dhw-circuit-dhw1#single-charge-setpoint" }
 Number                DhwOperationMode        "DHW Operation Mode [%d]"                 { channel="boschthermotechnology:heatpump:myaccount:mygateway:myheatpump:dhw-circuit-dhw1#operation-mode" }

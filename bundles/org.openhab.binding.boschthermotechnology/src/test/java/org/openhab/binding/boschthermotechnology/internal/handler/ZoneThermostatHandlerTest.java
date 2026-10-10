@@ -23,6 +23,7 @@ import static org.openhab.binding.boschthermotechnology.internal.BoschThermotech
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_ZONE_THERMOSTAT;
 
 import java.util.Map;
+import java.util.Optional;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -86,8 +87,8 @@ class ZoneThermostatHandlerTest {
         handler = createHandler(Map.of(CONFIG_GATEWAY_ID, "gw1", CONFIG_ZONE_ID, "zone1"));
         when(gatewayHandler.getApiClient()).thenReturn(apiClient);
         when(gatewayHandler.getValidAccessToken()).thenReturn("token");
-        when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(21.0)));
+        when(apiClient.tryGetResource(any(), any(), any()))
+                .thenReturn(Optional.of(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(21.0))));
 
         // Act
         handler.initialize();

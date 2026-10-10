@@ -14,6 +14,8 @@ package org.openhab.binding.boschthermotechnology.internal.handler.support;
 
 import java.util.function.Function;
 
+import javax.measure.Unit;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.core.library.types.DecimalType;
 import org.openhab.core.library.types.OnOffType;
@@ -42,9 +44,9 @@ public final class CommandWriters {
     }
 
     /**
-     * Accepts {@link QuantityType} or {@link DecimalType} commands, writing the plain numeric
-     * value (unit conversion, if any, is expected to already have happened via the channel's item
-     * type / {@code %unit%} pattern).
+     * Accepts {@link QuantityType} or {@link DecimalType} commands, writing the plain numeric value
+     * as the quantity carries it. Use {@link #numberIn(Unit)} instead for a resource whose value has
+     * a unit: this writer does not convert, so a command in "the wrong" unit would be written as-is.
      *
      * @throws IllegalArgumentException if {@code command} is neither a {@link QuantityType} nor a
      *             {@link DecimalType}
@@ -57,6 +59,36 @@ public final class CommandWriters {
             return new JsonPrimitive(decimal.doubleValue());
         }
         throw new IllegalArgumentException("Unsupported command type " + command.getClass().getSimpleName());
+    }
+
+    /**
+     * Creates a writer for numeric channels that publish a quantity, converting a
+     * {@link QuantityType} command into the unit the PointT resource itself uses before writing it -
+     * e.g. {@code boostDuration} counts in hours, so a {@code 120 min} command must be written as
+     * {@code 2} (ADR-014). A plain {@link DecimalType} is written unchanged, interpreted as the
+     * resource's own unit.
+     *
+     * @param resourceUnit the unit the bound resource's value is expressed in
+     * @return a writer that throws {@link IllegalArgumentException} if the command is neither a
+     *         {@link QuantityType} nor a {@link DecimalType}, or if the command's unit cannot be
+     *         converted into {@code resourceUnit}
+     */
+    public static Function<Command, JsonElement> numberIn(Unit<?> resourceUnit) {
+        return command -> {
+            if (command instanceof QuantityType<?> quantity) {
+                // Pattern matching instead of a null check: toUnit() returns null for an
+                // incompatible unit, and instanceof is false for null.
+                if (quantity.toUnit(resourceUnit) instanceof QuantityType<?> converted) {
+                    return new JsonPrimitive(converted.doubleValue());
+                }
+                throw new IllegalArgumentException(
+                        "Cannot convert " + quantity + " to the resource unit " + resourceUnit);
+            }
+            if (command instanceof DecimalType decimal) {
+                return new JsonPrimitive(decimal.doubleValue());
+            }
+            throw new IllegalArgumentException("Unsupported command type " + command.getClass().getSimpleName());
+        };
     }
 
     /**

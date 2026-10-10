@@ -39,10 +39,27 @@ public class ResourceDto {
     public @Nullable JsonElement value;
 
     /**
-     * Only present on {@code "refEnum"} list resources (e.g. {@code /notifications},
-     * {@code /holidayMode/activeModes}), which carry their entries here instead of in {@code value}.
+     * Only present on list resources (e.g. {@code /notifications}, {@code /holidayMode/activeModes}),
+     * which carry their entries here instead of in {@code value}. One of the two list-carrying
+     * fields is used depending on the gateway - {@code /notifications} and
+     * {@code /holidayMode/activeModes} answer {@code values}, while {@code heatingCircuits} and
+     * {@code dhwCircuits} answer {@code references} (see ADR-014).
      */
     public @Nullable JsonElement references;
+
+    /**
+     * The {@code values} array of a list resource (e.g. {@code /holidayMode/activeModes} answers
+     * {@code "values":[""]} while no holiday mode is active). See {@link #references} for which list
+     * resources use which field.
+     */
+    public @Nullable JsonElement values;
+
+    /**
+     * The unit the gateway declares for this resource's value (e.g. {@code "C"}, {@code "s"},
+     * {@code "mins"}, {@code "hours"}), or {@code null} for resources without a unit. Used to convert
+     * a value into the unit its channel publishes instead of assuming one (ADR-014).
+     */
+    public @Nullable String unitOfMeasure;
 
     public ResourceDto() {
     }

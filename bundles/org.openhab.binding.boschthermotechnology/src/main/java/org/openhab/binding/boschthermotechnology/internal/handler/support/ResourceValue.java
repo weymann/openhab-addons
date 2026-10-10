@@ -33,6 +33,9 @@ import com.google.gson.JsonElement;
  *
  * @param type the gateway-declared value type (empty string if the gateway omitted it) - see
  *            ADR-008 for which type strings are confirmed against a live gateway vs. assumed
+ * @param unit the gateway-declared {@code unitOfMeasure} of this resource (empty string if the
+ *            gateway omitted it or the resource has no unit) - added by ADR-014 so a reader can
+ *            convert the value into the unit its channel publishes instead of assuming one
  * @param value the resource's raw JSON value; never {@code null} - {@code ResourcePollingSupport}
  *            reports {@link org.openhab.core.types.UnDefType#NULL} directly without invoking the
  *            reader when a resource's value is absent
@@ -40,5 +43,13 @@ import com.google.gson.JsonElement;
  * @author Bernd Weymann - Initial contribution
  */
 @NonNullByDefault
-public record ResourceValue(String type, JsonElement value) {
+public record ResourceValue(String type, String unit, JsonElement value) {
+
+    /**
+     * Convenience for callers that have no unit to declare - a resource without a
+     * {@code unitOfMeasure}, or a test exercising a reader that does not look at the unit.
+     */
+    public ResourceValue(String type, JsonElement value) {
+        this(type, "", value);
+    }
 }

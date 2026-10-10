@@ -63,6 +63,7 @@ import org.openhab.binding.boschthermotechnology.internal.handler.support.Option
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ResourcePollingSupport;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ResourceValue;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.StateMappers;
+import org.openhab.core.library.unit.Units;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.Channel;
 import org.openhab.core.thing.ChannelUID;
@@ -75,7 +76,6 @@ import org.openhab.core.thing.type.ChannelTypeUID;
 import org.openhab.core.types.Command;
 import org.openhab.core.types.RefreshType;
 import org.openhab.core.types.State;
-import org.openhab.core.types.UnDefType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -292,23 +292,34 @@ public class HeatpumpHandler extends BaseThingHandler {
         bindings.add(ChannelResourceBinding.readWrite(groupChannelId(groupId, CHANNEL_HC_MANUAL_ROOM_SETPOINT),
                 MANUAL_ROOM_SETPOINT_TEMPLATE.formatted(circuitId), StateMappers::temperature, CommandWriters::number));
 
-        // Heating boost (the vendor app's "Boost" button): boostMode is a "on"/"off" String resource like
-        // awayMode; duration/temperature are numeric and writable, remaining time is read-only. The unit of
-        // duration and remaining time is not confirmed yet (the gateway reports it as unitOfMeasure in the
-        // resource, see the TRACE log), so both are plain Number channels reporting the raw gateway value.
+        // Heating boost (the vendor app's "Boost" button): boostMode is an "on"/"off" String resource like
+        // awayMode; duration and temperature are numeric and writable, remaining time is read-only. Boost
+        // duration, boost remaining time and the total working time publish time quantities converted from
+        // the unit the gateway declares for them ("hours", "mins" and "s" on the captured gateway), see
+        // ADR-014.
+        //
+        // $QA: boostRemainingTime only exists while the boost runs - it answers HTTP 404 while the boost is
+        // off (observed 2026-10-09, in the same capture in which boostTemperature answered 404 during a
+        // running boost). It is therefore marked as optionally absent, so its 404 reports UNDEF for that
+        // cycle without counting towards the "resource not supported" threshold (ADR-014). boostTemperature
+        // is deliberately left non-optional: this gateway never offered it, so after three cycles it stops
+        // being polled instead of wasting a request per cycle forever.
         addChannel(channels, groupId, CHANNEL_HC_BOOST_MODE, "Switch", "heating-boost-mode");
-        addChannel(channels, groupId, CHANNEL_HC_BOOST_DURATION, "Number", "heating-boost-duration");
+        addChannel(channels, groupId, CHANNEL_HC_BOOST_DURATION, "Number:Time", "heating-boost-duration");
         addChannel(channels, groupId, CHANNEL_HC_BOOST_TEMPERATURE, "Number:Temperature", "heating-boost-temperature");
-        addChannel(channels, groupId, CHANNEL_HC_BOOST_REMAINING_TIME, "Number", "heating-boost-remaining-time");
+        addChannel(channels, groupId, CHANNEL_HC_BOOST_REMAINING_TIME, "Number:Time", "heating-boost-remaining-time");
         bindings.add(ChannelResourceBinding.readWrite(groupChannelId(groupId, CHANNEL_HC_BOOST_MODE),
                 BOOST_MODE_TEMPLATE.formatted(circuitId), StateMappers::onOff,
                 CommandWriters.onOffTokens(ON_OFF_ON_TOKEN, ON_OFF_OFF_TOKEN)));
         bindings.add(ChannelResourceBinding.readWrite(groupChannelId(groupId, CHANNEL_HC_BOOST_DURATION),
-                BOOST_DURATION_TEMPLATE.formatted(circuitId), StateMappers::count, CommandWriters::number));
+                BOOST_DURATION_TEMPLATE.formatted(circuitId), StateMappers.durationAs(Units.HOUR),
+                CommandWriters.numberIn(Units.HOUR)));
         bindings.add(ChannelResourceBinding.readWrite(groupChannelId(groupId, CHANNEL_HC_BOOST_TEMPERATURE),
                 BOOST_TEMPERATURE_TEMPLATE.formatted(circuitId), StateMappers::temperature, CommandWriters::number));
-        bindings.add(ChannelResourceBinding.readOnly(groupChannelId(groupId, CHANNEL_HC_BOOST_REMAINING_TIME),
-                BOOST_REMAINING_TIME_TEMPLATE.formatted(circuitId), StateMappers::count));
+        bindings.add(ChannelResourceBinding
+                .readOnly(groupChannelId(groupId, CHANNEL_HC_BOOST_REMAINING_TIME),
+                        BOOST_REMAINING_TIME_TEMPLATE.formatted(circuitId), StateMappers.durationAs(Units.MINUTE))
+                .asOptional());
     }
 
     private void addDhwCircuit(List<Channel> channels, List<ChannelResourceBinding> bindings, String groupId,
@@ -321,7 +332,8 @@ public class HeatpumpHandler extends BaseThingHandler {
         addChannel(channels, groupId, CHANNEL_DHW_REDUCE_TEMP_ON_ALARM, "Switch", "dhw-reduce-temp-on-alarm");
 
         bindings.add(ChannelResourceBinding.readWrite(groupChannelId(groupId, CHANNEL_DHW_CHARGE_DURATION),
-                DHW_CHARGE_DURATION_TEMPLATE.formatted(circuitId), StateMappers::minutes, CommandWriters::number));
+                DHW_CHARGE_DURATION_TEMPLATE.formatted(circuitId), StateMappers.durationAs(Units.MINUTE),
+                CommandWriters.numberIn(Units.MINUTE)));
         bindings.add(ChannelResourceBinding.readWrite(groupChannelId(groupId, CHANNEL_DHW_SINGLE_CHARGE_SETPOINT),
                 DHW_SINGLE_CHARGE_SETPOINT_TEMPLATE.formatted(circuitId), StateMappers::temperature,
                 CommandWriters::number));
@@ -357,7 +369,7 @@ public class HeatpumpHandler extends BaseThingHandler {
                 HEAT_SOURCE_NUMBER_OF_STARTS, StateMappers::count));
         bindings.add(
                 ChannelResourceBinding.readOnly(groupChannelId(groupId, CHANNEL_HEAT_SOURCE_WORKING_TIME_TOTAL_SYSTEM),
-                        HEAT_SOURCE_WORKING_TIME_TOTAL_SYSTEM, StateMappers::hours));
+                        HEAT_SOURCE_WORKING_TIME_TOTAL_SYSTEM, StateMappers.durationAs(Units.HOUR)));
     }
 
     private void addChannel(List<Channel> channels, String groupId, String channelId, String acceptedItemType,
@@ -375,7 +387,7 @@ public class HeatpumpHandler extends BaseThingHandler {
     /**
      * Maps the PointT API's DHW operation mode String value onto the {@code dhw-operation-mode}
      * channel's Number code. An unrecognized value is logged and reported as
-     * {@link UnDefType#UNDEF} rather than failing the whole poll.
+     * {@link org.openhab.core.types.UnDefType#UNDEF} rather than failing the whole poll.
      *
      * <p>
      * ADR-008 "Type-Aware Resource State Mapping": takes a {@link ResourceValue} like every other

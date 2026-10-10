@@ -145,4 +145,72 @@ class StateMappersTest {
         assertEquals(UnDefType.UNDEF,
                 StateMappers.activeUnlessOff(new ResourceValue("x", new com.google.gson.JsonObject())));
     }
+
+    @ParameterizedTest
+    @CsvSource({ "3600, s, 1.0", "120, mins, 2.0", "3, hours, 3.0", "60, MIN, 1.0", "90, min, 1.5" })
+    void durationAsConvertsTheDeclaredUnitIntoHours(double raw, String declaredUnit, double expectedHours) {
+        // ADR-014: a time reader converts from the unit the gateway declares instead of assuming one.
+        State state = StateMappers.durationAs(Units.HOUR)
+                .apply(new ResourceValue("floatValue", declaredUnit, new JsonPrimitive(raw)));
+        assertEquals(new org.openhab.core.library.types.QuantityType<>(expectedHours, Units.HOUR), state);
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "60, mins, 60.0", "1, hours, 60.0", "3600, s, 60.0" })
+    void durationAsConvertsTheDeclaredUnitIntoMinutes(double raw, String declaredUnit, double expectedMinutes) {
+        State state = StateMappers.durationAs(Units.MINUTE)
+                .apply(new ResourceValue("floatValue", declaredUnit, new JsonPrimitive(raw)));
+        assertEquals(new org.openhab.core.library.types.QuantityType<>(expectedMinutes, Units.MINUTE), state);
+    }
+
+    @org.junit.jupiter.api.Test
+    void durationAsTreatsTheCapturedWorkingTimeValueAsSeconds() {
+        // Regression for the 2026-10-09 capture: heatSources/workingTime/totalSystem answered
+        // value=637131 with unitOfMeasure "s". The channel reported "637131 h" before ADR-014; the
+        // correct value is approximately 177 h.
+        State state = StateMappers.durationAs(Units.HOUR)
+                .apply(new ResourceValue("floatValue", "s", new JsonPrimitive(637131)));
+        assertEquals(176.98, ((org.openhab.core.library.types.QuantityType<?>) state).doubleValue(), 0.01);
+    }
+
+    @ParameterizedTest
+    @CsvSource({ "''", "secondsSinceEpoch", "F" })
+    void durationAsReportsUndefForAnUnknownOrMissingDeclaredUnit(String declaredUnit) {
+        // ADR-013 convention: a value whose unit cannot be established is reported as UNDEF and
+        // logged, not silently published in a guessed unit.
+        assertEquals(UnDefType.UNDEF, StateMappers.durationAs(Units.HOUR)
+                .apply(new ResourceValue("floatValue", declaredUnit, new JsonPrimitive(1))));
+    }
+
+    @org.junit.jupiter.api.Test
+    void hasEntriesAndEntryCountReadTheValuesArrayFromTheEnvelope() {
+        // 2026-10-09 capture: /holidayMode/activeModes answered {"type":"arrayData","values":[""]} -
+        // the placeholder entry of an inactive list must not count as an active mode.
+        com.google.gson.JsonObject envelope = new com.google.gson.JsonObject();
+        com.google.gson.JsonArray values = new com.google.gson.JsonArray();
+        values.add("");
+        envelope.add("values", values);
+        ResourceValue inactiveHolidayMode = new ResourceValue("arrayData", envelope);
+        assertEquals(OnOffType.OFF, StateMappers.hasEntries(inactiveHolidayMode));
+        assertEquals(new org.openhab.core.library.types.DecimalType(0), StateMappers.entryCount(inactiveHolidayMode));
+    }
+
+    @org.junit.jupiter.api.Test
+    void hasEntriesReadsAnActiveHolidayModeFromABareValuesArray() {
+        com.google.gson.JsonArray values = new com.google.gson.JsonArray();
+        values.add("");
+        values.add("hm1");
+        ResourceValue activeHolidayMode = new ResourceValue("arrayData", values);
+        assertEquals(OnOffType.ON, StateMappers.hasEntries(activeHolidayMode));
+        assertEquals(new org.openhab.core.library.types.DecimalType(1), StateMappers.entryCount(activeHolidayMode));
+    }
+
+    @org.junit.jupiter.api.Test
+    void entryCountReportsZeroForTheEmptyNotificationsEnvelope() {
+        // 2026-10-09 capture: /notifications answered {"type":"errorList","values":[]}
+        com.google.gson.JsonObject envelope = new com.google.gson.JsonObject();
+        envelope.add("values", new com.google.gson.JsonArray());
+        assertEquals(new org.openhab.core.library.types.DecimalType(0),
+                StateMappers.entryCount(new ResourceValue("errorList", envelope)));
+    }
 }

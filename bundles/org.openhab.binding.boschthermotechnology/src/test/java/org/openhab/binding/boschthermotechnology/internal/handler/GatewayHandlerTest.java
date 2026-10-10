@@ -26,6 +26,7 @@ import static org.openhab.binding.boschthermotechnology.internal.BoschThermotech
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_GATEWAY;
 
 import java.util.Map;
+import java.util.Optional;
 
 import org.eclipse.jetty.http.HttpStatus;
 import org.junit.jupiter.api.AfterEach;
@@ -99,8 +100,8 @@ class GatewayHandlerTest {
     @Test
     void whenAllSystemResourcesResolveThenThingGoesOnline() throws Exception {
         // Arrange
-        when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(12.3)));
+        when(apiClient.tryGetResource(any(), any(), any()))
+                .thenReturn(Optional.of(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(12.3))));
 
         // Act
         handler.initialize();
@@ -112,7 +113,7 @@ class GatewayHandlerTest {
     @Test
     void whenApiCallFailsThenThingGoesOfflineWithCommunicationError() throws Exception {
         // Arrange
-        when(apiClient.getResource(any(), any(), any()))
+        when(apiClient.tryGetResource(any(), any(), any()))
                 .thenThrow(new PointTApiException("boom", HttpStatus.INTERNAL_SERVER_ERROR_500));
 
         // Act
@@ -128,9 +129,9 @@ class GatewayHandlerTest {
         // resilience" this single failure must neither block the ONLINE transition nor the child
         // discovery scan it triggers - this is the exact live failure mode that motivated that
         // decision (a transient 504 on outdoor_t1 previously kept the whole bridge OFFLINE forever).
-        when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(12.3)));
-        when(apiClient.getResource(any(), any(), eq(OUTDOOR_TEMPERATURE)))
+        when(apiClient.tryGetResource(any(), any(), any()))
+                .thenReturn(Optional.of(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(12.3))));
+        when(apiClient.tryGetResource(any(), any(), eq(OUTDOOR_TEMPERATURE)))
                 .thenThrow(new PointTApiException("Gateway Timeout", HttpStatus.GATEWAY_TIMEOUT_504));
 
         java.util.concurrent.atomic.AtomicInteger scanCount = new java.util.concurrent.atomic.AtomicInteger();
@@ -158,8 +159,8 @@ class GatewayHandlerTest {
      */
     @Test
     void polledValuesArriveOnGroupQualifiedChannels() throws Exception {
-        when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(11.2)));
+        when(apiClient.tryGetResource(any(), any(), any()))
+                .thenReturn(Optional.of(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(11.2))));
 
         handler.initialize();
         callback.waitForOnline();
@@ -176,14 +177,34 @@ class GatewayHandlerTest {
 
     @Test
     void commandOnGroupQualifiedChannelIsWrittenToTheGateway() throws Exception {
-        when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new ResourceDto("x", "stringValue", 1, new JsonPrimitive("off")));
+        when(apiClient.tryGetResource(any(), any(), any()))
+                .thenReturn(Optional.of(new ResourceDto("x", "stringValue", 1, new JsonPrimitive("off"))));
         handler.initialize();
         callback.waitForOnline();
 
         handler.handleCommand(new ChannelUID(GATEWAY_UID, "system", "away-mode-enabled"), OnOffType.ON);
 
         verify(apiClient).putResource(eq("token"), eq("gw1"), eq(AWAY_MODE_ENABLED), any());
+    }
+
+    /**
+     * ADR-014: {@code system/silentMode/enabled} declares {@code allowedValues} {@code ["off","auto","on"]}
+     * (observed live 2026-10-09). A {@code Switch} cannot express three states, and the pre-ADR-014
+     * mapping treated {@code auto} as OFF - reporting an actively noise-reducing pump as inactive.
+     */
+    @Test
+    void silentModeAutoIsReportedAsOn() throws Exception {
+        // Arrange
+        when(apiClient.tryGetResource(any(), any(), any()))
+                .thenReturn(Optional.of(new ResourceDto("x", "stringValue", 1, new JsonPrimitive("auto"))));
+
+        // Act
+        handler.initialize();
+        callback.waitForOnline();
+
+        // Assert
+        String silentModeChannel = new ChannelUID(GATEWAY_UID, "system", "silent-mode-enabled").getAsString();
+        assertEquals(OnOffType.ON, callback.getState(silentModeChannel));
     }
 
     @Test

@@ -31,6 +31,7 @@ import static org.openhab.binding.boschthermotechnology.internal.BoschThermotech
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.eclipse.jetty.http.HttpStatus;
 import org.junit.jupiter.api.AfterEach;
@@ -114,8 +115,8 @@ class HeatpumpHandlerTest {
         // Arrange
         when(apiClient.listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST))).thenReturn(List.of("hc1"));
         when(apiClient.listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST))).thenReturn(List.of("dhw1"));
-        when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(21.0)));
+        when(apiClient.tryGetResource(any(), any(), any()))
+                .thenReturn(Optional.of(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(21.0))));
 
         // Act
         handler.initialize();
@@ -131,8 +132,8 @@ class HeatpumpHandlerTest {
         // Arrange
         when(apiClient.listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST))).thenReturn(List.of("hc1"));
         when(apiClient.listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST))).thenReturn(List.of("dhw1"));
-        when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(21.0)));
+        when(apiClient.tryGetResource(any(), any(), any()))
+                .thenReturn(Optional.of(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(21.0))));
 
         // Act
         handler.initialize();
@@ -215,8 +216,8 @@ class HeatpumpHandlerTest {
                 .thenThrow(new PointTApiException("Gateway Timeout", HttpStatus.GATEWAY_TIMEOUT_504))
                 .thenReturn(List.of("hc1"));
         when(apiClient.listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST))).thenReturn(List.of());
-        when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(21.0)));
+        when(apiClient.tryGetResource(any(), any(), any()))
+                .thenReturn(Optional.of(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(21.0))));
 
         // Act
         handler.initialize();
@@ -239,8 +240,8 @@ class HeatpumpHandlerTest {
         when(gatewayHandler.getValidAccessToken()).thenReturn("token");
         when(apiClient.listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST))).thenReturn(List.of("hc1"));
         when(apiClient.listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST))).thenReturn(List.of());
-        when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(21.0)));
+        when(apiClient.tryGetResource(any(), any(), any()))
+                .thenReturn(Optional.of(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(21.0))));
 
         // Act
         handler.initialize();

@@ -20,6 +20,7 @@ import static org.openhab.binding.boschthermotechnology.internal.BoschThermotech
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_GATEWAY;
 
 import java.util.Map;
+import java.util.Optional;
 
 import org.eclipse.jetty.http.HttpStatus;
 import org.junit.jupiter.api.AfterEach;
@@ -112,8 +113,8 @@ abstract class AbstractSimpleChildHandlerTest {
         handler = createFreshHandler(true);
         when(gatewayHandler.getApiClient()).thenReturn(apiClient);
         when(gatewayHandler.getValidAccessToken()).thenReturn("token");
-        when(apiClient.getResource(any(), any(), any()))
-                .thenReturn(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(1)));
+        when(apiClient.tryGetResource(any(), any(), any()))
+                .thenReturn(Optional.of(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(1))));
 
         // Act
         handler.initialize();
@@ -128,7 +129,7 @@ abstract class AbstractSimpleChildHandlerTest {
         handler = createFreshHandler(true);
         when(gatewayHandler.getApiClient()).thenReturn(apiClient);
         when(gatewayHandler.getValidAccessToken()).thenReturn("token");
-        when(apiClient.getResource(any(), any(), any()))
+        when(apiClient.tryGetResource(any(), any(), any()))
                 .thenThrow(new PointTApiException("boom", HttpStatus.INTERNAL_SERVER_ERROR_500));
 
         // Act

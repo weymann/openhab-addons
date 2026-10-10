@@ -547,9 +547,10 @@
 		<description>Switches the heating boost of this heating circuit on or off (the "Boost" function of the vendor app).</description>
 	</channel-type>
 	<channel-type id="heating-boost-duration">
-		<item-type>Number</item-type>
+		<item-type>Number:Time</item-type>
 		<label>Heating Boost Duration</label>
-		<description>Duration of the heating boost of this heating circuit, in the unit reported by the gateway.</description>
+		<description>Length of a heating boost of this heating circuit, the gateway allows 1 to 8 hours.</description>
+		<state pattern="%.1f %unit%"/>
 	</channel-type>
 	<channel-type id="heating-boost-temperature">
 		<item-type>Number:Temperature</item-type>
@@ -558,16 +559,16 @@
 		<state step="0.5" pattern="%.1f %unit%"/>
 	</channel-type>
 	<channel-type id="heating-boost-remaining-time">
-		<item-type>Number</item-type>
+		<item-type>Number:Time</item-type>
 		<label>Heating Boost Remaining Time</label>
-		<description>Remaining time of the running heating boost of this heating circuit, in the unit reported by the gateway.</description>
-		<state readOnly="true" pattern="%.0f"/>
+		<description>Remaining time of the currently running heating boost, empty while no boost is running.</description>
+		<state readOnly="true" pattern="%.0f %unit%"/>
 	</channel-type>
 	<channel-type id="dhw-charge-duration">
 		<item-type>Number:Time</item-type>
 		<label>DHW Charge Duration</label>
-		<description>Domestic hot water single-charge duration of this DHW circuit.</description>
-		<state min="15" max="2880" step="1" pattern="%d %unit%"/>
+		<description>Domestic hot water single-charge duration of this DHW circuit, the gateway allows 60 to 2880 minutes.</description>
+		<state min="60" max="2880" step="1" pattern="%d %unit%"/>
 	</channel-type>
 
 	<channel-type id="dhw-single-charge-setpoint">
@@ -629,11 +630,7 @@
 	<channel-type id="heat-source-working-time-total-system">
 		<item-type>Number:Time</item-type>
 		<label>Total Working Time</label>
-		<description>
-			Total working time of the heat source. TODO: confirm the reported unit against a live
-			gateway - currently
-			assumed to be hours.
-		</description>
+		<description>Total working time of the heat source.</description>
 		<state readOnly="true" pattern="%.1f %unit%"/>
 	</channel-type>
 

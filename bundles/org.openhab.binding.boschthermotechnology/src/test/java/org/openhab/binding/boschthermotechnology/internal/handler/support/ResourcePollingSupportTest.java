@@ -17,6 +17,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -24,6 +25,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
@@ -44,6 +46,7 @@ import org.openhab.core.thing.ThingStatusDetail;
 import org.openhab.core.types.State;
 import org.openhab.core.types.UnDefType;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonPrimitive;
 
@@ -57,6 +60,14 @@ import com.google.gson.JsonPrimitive;
  * access token, but no longer aborts the remaining bindings either (see
  * {@code docs/changes/resilient-resource-polling/} and
  * {@code docs/changes/per-resource-auth-error-isolation/}).
+ *
+ * <p>
+ * ADR-014 "Resource Envelope, Resource Absence and Gateway-Declared Units" added the payload
+ * resolution for list resources ({@code value} -> {@code references} -> {@code values}), the
+ * HTTP-404 handling and the unsupported-resource threshold covered here: every test stubs
+ * {@link PointTApiClient#tryGetResource} rather than {@link PointTApiClient#getResource}, because a
+ * 404 is the gateway's way of saying "this resource does not exist here" - see that ADR for the
+ * rules these tests pin down.
  *
  * <p>
  * {@code @SuppressWarnings("null")}: Mockito is not designed with null type annotations in mind,
@@ -84,19 +95,44 @@ class ResourcePollingSupportTest {
     private List<StatusUpdate> statusUpdates = new ArrayList<>();
     private ResourcePollingSupport support = createSupport();
 
+    private ThingStatusUpdater statusCollector() {
+        return (status, detail, description) -> statusUpdates.add(new StatusUpdate(status, detail, description));
+    }
+
     private ResourcePollingSupport createSupport() {
+        return createSupport(ChannelResourceBinding.readOnly(CHANNEL_A, PATH_A, StateMappers::rawString));
+    }
+
+    private ResourcePollingSupport createSupport(ChannelResourceBinding bindingA) {
         accessProvider = mock(PointTAccessProvider.class);
         apiClient = mock(PointTApiClient.class);
         states = new HashMap<>();
         statusUpdates = new ArrayList<>();
 
-        List<ChannelResourceBinding> bindings = List.of(
-                ChannelResourceBinding.readOnly(CHANNEL_A, PATH_A, StateMappers::rawString),
+        List<ChannelResourceBinding> bindings = List.of(bindingA,
                 ChannelResourceBinding.readOnly(CHANNEL_B, PATH_B, StateMappers::rawString));
 
-        return new ResourcePollingSupport(states::put,
-                (status, detail, description) -> statusUpdates.add(new StatusUpdate(status, detail, description)),
-                accessProvider, GATEWAY_ID, bindings);
+        return new ResourcePollingSupport(states::put, statusCollector(), accessProvider, GATEWAY_ID, bindings);
+    }
+
+    private ResourcePollingSupport createWritableSupport() {
+        List<ChannelResourceBinding> bindings = List.of(ChannelResourceBinding.readWrite(CHANNEL_A, PATH_A,
+                StateMappers::onOff, CommandWriters.onOffTokens("start", "stop")));
+        return new ResourcePollingSupport(states::put, statusCollector(), accessProvider, GATEWAY_ID, bindings);
+    }
+
+    /** Stubs a resource the gateway answers with HTTP 200 and a usable payload. */
+    private void stubResource(String path, ResourceDto resource) throws Exception {
+        when(apiClient.tryGetResource(any(), any(), eq(path))).thenReturn(Optional.of(resource));
+    }
+
+    /** Stubs a resource the gateway answers with HTTP 404 - {@code tryGetResource}'s "not present". */
+    private void stubAbsent(String path) throws Exception {
+        when(apiClient.tryGetResource(any(), any(), eq(path))).thenReturn(Optional.empty());
+    }
+
+    private void stubStringResource(String path, String value) throws Exception {
+        stubResource(path, new ResourceDto(value, "stringValue", 0, new JsonPrimitive(value)));
     }
 
     @BeforeEach
@@ -109,10 +145,8 @@ class ResourcePollingSupportTest {
     @Test
     void whenAllBindingsSucceedThenAllChannelsUpdatedAndThingOnline() throws Exception {
         // Arrange
-        when(apiClient.getResource(any(), any(), eq(PATH_A)))
-                .thenReturn(new ResourceDto("a", "stringValue", 0, new JsonPrimitive("valueA")));
-        when(apiClient.getResource(any(), any(), eq(PATH_B)))
-                .thenReturn(new ResourceDto("b", "stringValue", 0, new JsonPrimitive("valueB")));
+        stubStringResource(PATH_A, "valueA");
+        stubStringResource(PATH_B, "valueB");
 
         // Act
         support.poll();
@@ -127,10 +161,9 @@ class ResourcePollingSupportTest {
     @Test
     void whenOneBindingFailsThenOthersStillPolledAndThingStaysOnline() throws Exception {
         // Arrange
-        when(apiClient.getResource(any(), any(), eq(PATH_A)))
+        when(apiClient.tryGetResource(any(), any(), eq(PATH_A)))
                 .thenThrow(new PointTApiException("Gateway Timeout", HttpStatus.GATEWAY_TIMEOUT_504));
-        when(apiClient.getResource(any(), any(), eq(PATH_B)))
-                .thenReturn(new ResourceDto("b", "stringValue", 0, new JsonPrimitive("valueB")));
+        stubStringResource(PATH_B, "valueB");
 
         // Act
         support.poll();
@@ -147,9 +180,9 @@ class ResourcePollingSupportTest {
     @Test
     void whenEveryBindingFailsThenThingGoesOfflineWithCommunicationError() throws Exception {
         // Arrange
-        when(apiClient.getResource(any(), any(), eq(PATH_A)))
+        when(apiClient.tryGetResource(any(), any(), eq(PATH_A)))
                 .thenThrow(new PointTApiException("Gateway Timeout", HttpStatus.GATEWAY_TIMEOUT_504));
-        when(apiClient.getResource(any(), any(), eq(PATH_B)))
+        when(apiClient.tryGetResource(any(), any(), eq(PATH_B)))
                 .thenThrow(new PointTApiException("Gateway Timeout", HttpStatus.GATEWAY_TIMEOUT_504));
 
         // Act
@@ -170,16 +203,13 @@ class ResourcePollingSupportTest {
         // the whole poll cycle. TODO ($Release): once every stateReader() in every handler's
         // bindings is confirmed to only throw PointTApiException/PointTAuthException, this test
         // - and the RuntimeException catch in poll() it exercises - should be removed.
-        ResourcePollingSupport supportWithFaultyReader = new ResourcePollingSupport(states::put,
-                (status, detail, description) -> statusUpdates.add(new StatusUpdate(status, detail, description)),
+        ResourcePollingSupport supportWithFaultyReader = new ResourcePollingSupport(states::put, statusCollector(),
                 accessProvider, GATEWAY_ID, List.of(ChannelResourceBinding.readOnly(CHANNEL_A, PATH_A, value -> {
                     throw new NumberFormatException("not a number");
                 }), ChannelResourceBinding.readOnly(CHANNEL_B, PATH_B, StateMappers::rawString)));
 
-        when(apiClient.getResource(any(), any(), eq(PATH_A)))
-                .thenReturn(new ResourceDto("a", "stringValue", 0, new JsonPrimitive("stop")));
-        when(apiClient.getResource(any(), any(), eq(PATH_B)))
-                .thenReturn(new ResourceDto("b", "stringValue", 0, new JsonPrimitive("valueB")));
+        stubStringResource(PATH_A, "stop");
+        stubStringResource(PATH_B, "valueB");
 
         // Act
         supportWithFaultyReader.poll();
@@ -200,9 +230,8 @@ class ResourcePollingSupportTest {
         // cycle - the regression this guards against is the 2026-08-15 energy-monitoring incident,
         // where a 403 on the first bound resource (misclassified as an auth failure before ADR-009)
         // prevented two other, possibly-working resources from ever being attempted.
-        when(apiClient.getResource(any(), any(), eq(PATH_A))).thenThrow(new PointTAuthException("token rejected"));
-        when(apiClient.getResource(any(), any(), eq(PATH_B)))
-                .thenReturn(new ResourceDto("b", "stringValue", 0, new JsonPrimitive("valueB")));
+        when(apiClient.tryGetResource(any(), any(), eq(PATH_A))).thenThrow(new PointTAuthException("token rejected"));
+        stubStringResource(PATH_B, "valueB");
 
         // Act
         support.poll();
@@ -211,7 +240,7 @@ class ResourcePollingSupportTest {
         // updated normally, and the token is invalidated despite the cycle continuing
         assertEquals(UnDefType.UNDEF, states.get(CHANNEL_A));
         assertEquals(new StringType("valueB"), states.get(CHANNEL_B));
-        verify(apiClient).getResource(any(), any(), eq(PATH_B));
+        verify(apiClient).tryGetResource(any(), any(), eq(PATH_B));
         verify(accessProvider).invalidateAccessToken();
 
         // Assert - at least one binding succeeded, so the Thing still goes ONLINE
@@ -222,8 +251,8 @@ class ResourcePollingSupportTest {
     @Test
     void whenEveryBindingFailsWithRejectedAccessTokenThenThingGoesOfflineWithCommunicationError() throws Exception {
         // Arrange
-        when(apiClient.getResource(any(), any(), eq(PATH_A))).thenThrow(new PointTAuthException("token rejected"));
-        when(apiClient.getResource(any(), any(), eq(PATH_B))).thenThrow(new PointTAuthException("token rejected"));
+        when(apiClient.tryGetResource(any(), any(), eq(PATH_A))).thenThrow(new PointTAuthException("token rejected"));
+        when(apiClient.tryGetResource(any(), any(), eq(PATH_B))).thenThrow(new PointTAuthException("token rejected"));
 
         // Act
         support.poll();
@@ -236,20 +265,11 @@ class ResourcePollingSupportTest {
         assertEquals(ThingStatusDetail.COMMUNICATION_ERROR, statusUpdates.get(0).detail());
     }
 
-    private ResourcePollingSupport createWritableSupport() {
-        List<ChannelResourceBinding> bindings = List.of(ChannelResourceBinding.readWrite(CHANNEL_A, PATH_A,
-                StateMappers::onOff, CommandWriters.onOffTokens("start", "stop")));
-        return new ResourcePollingSupport(states::put,
-                (status, detail, description) -> statusUpdates.add(new StatusUpdate(status, detail, description)),
-                accessProvider, GATEWAY_ID, bindings);
-    }
-
     @Test
     void whenResourceAnswersWithoutValueThenChannelIsNullAndThingStaysOnline() throws Exception {
         // Arrange
-        when(apiClient.getResource(any(), any(), eq(PATH_A))).thenReturn(new ResourceDto("a", "floatValue", 0, null));
-        when(apiClient.getResource(any(), any(), eq(PATH_B)))
-                .thenReturn(new ResourceDto("b", "stringValue", 0, new JsonPrimitive("valueB")));
+        stubResource(PATH_A, new ResourceDto("a", "floatValue", 0, null));
+        stubStringResource(PATH_B, "valueB");
 
         // Act
         support.poll();
@@ -264,18 +284,146 @@ class ResourcePollingSupportTest {
     void whenRefEnumResourceCarriesReferencesThenTheyAreUsedAsValue() throws Exception {
         // Arrange
         ResourceDto listResource = new ResourceDto("a", "refEnum", 0, null);
-        com.google.gson.JsonArray entries = new com.google.gson.JsonArray();
+        JsonArray entries = new JsonArray();
         entries.add("/notifications/n1");
         listResource.references = entries;
-        when(apiClient.getResource(any(), any(), eq(PATH_A))).thenReturn(listResource);
-        when(apiClient.getResource(any(), any(), eq(PATH_B)))
-                .thenReturn(new ResourceDto("b", "stringValue", 0, new JsonPrimitive("valueB")));
+        stubResource(PATH_A, listResource);
+        stubStringResource(PATH_B, "valueB");
 
         // Act
         support.poll();
 
         // Assert
         assertEquals(new StringType(entries.toString()), states.get(CHANNEL_A));
+    }
+
+    @Test
+    void whenListResourceCarriesValuesThenTheyAreUsedAsValue() throws Exception {
+        // Arrange - ADR-014: the 2026-10-09 capture shows /holidayMode/activeModes answering
+        // {"type":"arrayData","values":[""]} and /notifications answering
+        // {"type":"errorList","values":[]} - neither carries "value" nor "references", so before
+        // ADR-014 both channels were published as NULL although the gateway answered 200.
+        ResourceDto listResource = new ResourceDto("a", "arrayData", 0, null);
+        JsonArray values = new JsonArray();
+        values.add("");
+        listResource.values = values;
+        stubResource(PATH_A, listResource);
+        stubStringResource(PATH_B, "valueB");
+
+        // Act
+        support.poll();
+
+        // Assert
+        assertEquals(new StringType(values.toString()), states.get(CHANNEL_A));
+        assertEquals(new StringType("valueB"), states.get(CHANNEL_B));
+    }
+
+    @Test
+    void whenResourceIsAbsentThenChannelIsUndefWithoutAFailureMessage() throws Exception {
+        // Arrange - ADR-014: an answered HTTP 404 is the gateway's definitive "this resource does
+        // not exist here", not a communication failure
+        stubAbsent(PATH_A);
+        stubStringResource(PATH_B, "valueB");
+
+        // Act
+        support.poll();
+
+        // Assert
+        assertEquals(UnDefType.UNDEF, states.get(CHANNEL_A));
+        assertEquals(new StringType("valueB"), states.get(CHANNEL_B));
+        assertEquals(1, statusUpdates.size());
+        assertEquals(ThingStatus.ONLINE, statusUpdates.get(0).status());
+        assertEquals(ThingStatusDetail.NONE, statusUpdates.get(0).detail());
+    }
+
+    @Test
+    void whenEveryResourceAnswersNotFoundThenThingStaysOnline() throws Exception {
+        // Arrange - the gateway answered every request, it is simply not offering those resources
+        stubAbsent(PATH_A);
+        stubAbsent(PATH_B);
+
+        // Act
+        support.poll();
+
+        // Assert
+        assertEquals(UnDefType.UNDEF, states.get(CHANNEL_A));
+        assertEquals(UnDefType.UNDEF, states.get(CHANNEL_B));
+        assertEquals(1, statusUpdates.size());
+        assertEquals(ThingStatus.ONLINE, statusUpdates.get(0).status());
+    }
+
+    @Test
+    void whenOptionalResourceIsAbsentThenItIsStillPolledInLaterCycles() throws Exception {
+        // Arrange - boostRemainingTime only exists while the boost runs (ADR-014)
+        ResourcePollingSupport optionalSupport = createSupport(
+                ChannelResourceBinding.readOnly(CHANNEL_A, PATH_A, StateMappers::rawString).asOptional());
+        when(accessProvider.getValidAccessToken()).thenReturn("token");
+        when(accessProvider.getApiClient()).thenReturn(apiClient);
+        stubAbsent(PATH_A);
+        stubStringResource(PATH_B, "valueB");
+
+        // Act - one cycle more than the threshold for non-optional resources
+        for (int cycle = 0; cycle < 4; cycle++) {
+            optionalSupport.poll();
+        }
+
+        // Assert
+        verify(apiClient, times(4)).tryGetResource(any(), any(), eq(PATH_A));
+        assertEquals(UnDefType.UNDEF, states.get(CHANNEL_A));
+    }
+
+    @Test
+    void whenResourceIsAbsentInThreeConsecutiveCyclesThenItIsNoLongerPolled() throws Exception {
+        // Arrange
+        stubAbsent(PATH_A);
+        stubStringResource(PATH_B, "valueB");
+
+        // Act
+        for (int cycle = 0; cycle < 4; cycle++) {
+            support.poll();
+        }
+
+        // Assert - fetched in the first three cycles, dropped from the fourth on
+        verify(apiClient, times(3)).tryGetResource(any(), any(), eq(PATH_A));
+        assertEquals(UnDefType.UNDEF, states.get(CHANNEL_A));
+        assertEquals(new StringType("valueB"), states.get(CHANNEL_B));
+    }
+
+    @Test
+    void whenResourceIsAbsentTwiceThenPresentAgainThenItKeepsBeingPolled() throws Exception {
+        // Arrange - a transient 404 must not disable a working channel permanently (the same
+        // capture as the observed HTTP 504 storm, so flaky gateway answers are a real case)
+        stubAbsent(PATH_A);
+        stubStringResource(PATH_B, "valueB");
+        support.poll();
+        support.poll();
+
+        // Act
+        stubStringResource(PATH_A, "valueA");
+        support.poll();
+        support.poll();
+
+        // Assert
+        verify(apiClient, times(4)).tryGetResource(any(), any(), eq(PATH_A));
+        assertEquals(new StringType("valueA"), states.get(CHANNEL_A));
+    }
+
+    @Test
+    void whenCommandArrivesForAnUnsupportedChannelThenNothingIsWritten() throws Exception {
+        // Arrange - three 404 cycles mark the resource as unsupported (ADR-014)
+        ResourcePollingSupport writable = createWritableSupport();
+        when(accessProvider.getValidAccessToken()).thenReturn("token");
+        when(accessProvider.getApiClient()).thenReturn(apiClient);
+        stubAbsent(PATH_A);
+        for (int cycle = 0; cycle < 3; cycle++) {
+            writable.poll();
+        }
+
+        // Act
+        writable.handleCommand(CHANNEL_A, OnOffType.ON);
+
+        // Assert
+        verify(apiClient, never()).putResource(any(), any(), any(), any(JsonElement.class));
     }
 
     @Test

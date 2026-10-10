@@ -15,6 +15,9 @@ package org.openhab.binding.boschthermotechnology.internal.handler.support;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -52,6 +55,11 @@ import com.google.gson.JsonElement;
  * this class in {@code initialize()} and delegates {@code handleCommand()}/{@code dispose()} to
  * it, passing method references to its own (inherited) {@code updateState}/{@code updateStatus}.
  *
+ * <p>
+ * ADR-014 "Resource Envelope, Resource Absence and Gateway-Declared Units" added the payload
+ * resolution for list resources, the HTTP 404 handling and the pass-through of the gateway-declared
+ * unit to the readers - see {@link #poll()} for the resulting contract.
+ *
  * @author Bernd Weymann - Initial contribution
  */
 @NonNullByDefault
@@ -73,8 +81,29 @@ public class ResourcePollingSupport {
      */
     private static final List<Long> POLL_AFTER_WRITE_DELAYS_SECONDS = List.of(2L, 10L);
 
+    /**
+     * ADR-014: how many consecutive poll cycles a resource that is not declared as optionally absent
+     * may answer HTTP 404 before it is treated as unsupported by this gateway and dropped from the
+     * loop. One 404 is not enough evidence: the 2026-10-09 capture contains a five-minute HTTP 504
+     * storm from the same cloud endpoint, so a single flaky answer must not disable a working channel
+     * until the next Thing initialization.
+     */
+    private static final int ABSENT_CYCLES_BEFORE_UNSUPPORTED = 3;
+
     private @Nullable ScheduledFuture<?> pollingFuture;
     private @Nullable ScheduledExecutorService scheduler;
+
+    /**
+     * Channels whose resource this gateway does not offer (ADR-014). Read from
+     * {@link #handleCommand} as well as from {@link #poll()}, hence a concurrent set.
+     */
+    private final Set<String> unsupportedChannelIds = ConcurrentHashMap.newKeySet();
+
+    /**
+     * Consecutive HTTP 404 answers per channel for resources that are not declared as optionally
+     * absent (ADR-014). Only touched from the {@code synchronized} {@link #poll()}.
+     */
+    private final Map<String, Integer> consecutiveAbsentCycles = new HashMap<>();
 
     public ResourcePollingSupport(BiConsumer<String, State> stateUpdater, ThingStatusUpdater statusUpdater,
             PointTAccessProvider accessProvider, String gatewayId, List<ChannelResourceBinding> bindings) {
@@ -123,11 +152,26 @@ public class ResourcePollingSupport {
      * Each binding's resource fetch is isolated from the others (ADR-006, "Poll-cycle resilience"
      * decision): a {@link PointTApiException} on one resource sets only that resource's channel to
      * {@link UnDefType#UNDEF} and the loop continues with the remaining bindings, instead of
-     * aborting the whole cycle. The Thing goes {@code ONLINE} if at least one binding in the cycle
-     * succeeded, and only goes {@code OFFLINE}/{@code COMMUNICATION_ERROR} if every binding failed.
-     * This mirrors the reference implementation's {@code BuderusDataUpdateCoordinator}, which
-     * fetches each resource in its own try/except and only fails the whole update once none of
-     * them could be fetched.
+     * aborting the whole cycle. The Thing goes {@code ONLINE} if at least one binding got a response
+     * from the gateway in the cycle, and only goes {@code OFFLINE}/{@code COMMUNICATION_ERROR} if
+     * every binding failed. This mirrors the reference implementation's
+     * {@code BuderusDataUpdateCoordinator}, which fetches each resource in its own try/except and only
+     * fails the whole update once none of them could be fetched.
+     *
+     * <p>
+     * ADR-014: the fetch goes through {@link PointTApiClient#tryGetResource}, so an HTTP 404 is the
+     * gateway's definitive "this resource does not exist here" instead of a failure. Such a resource
+     * reports {@link UnDefType#UNDEF}, contributes no failure message and counts as a response for the
+     * Thing status. A binding can declare via {@link ChannelResourceBinding#asOptional()} that its
+     * resource legitimately disappears between cycles (a remaining-time resource that only exists while
+     * its process runs) - that channel keeps being polled after a 404. A resource that is not optional
+     * and answers 404 in {@link #ABSENT_CYCLES_BEFORE_UNSUPPORTED} consecutive cycles is treated as
+     * unsupported by this gateway: it is dropped from the loop and its channel stays {@code UNDEF}.
+     *
+     * <p>
+     * ADR-014: the payload of a fetched resource is resolved as {@code value} -> {@code references} ->
+     * {@code values}, because list resources use either of the two list-carrying fields depending on
+     * the gateway.
      *
      * <p>
      * ADR-009 "HTTP 401 vs. 403 Classification": a {@link PointTAuthException} (HTTP 401) gets the
@@ -174,31 +218,47 @@ public class ResourcePollingSupport {
             return;
         }
 
-        int succeeded = 0;
+        int responded = 0;
         @Nullable
         String lastFailureMessage = null;
         for (ChannelResourceBinding binding : bindings) {
+            if (unsupportedChannelIds.contains(binding.channelId())) {
+                continue;
+            }
             try {
-                ResourceDto resource = apiClient.getResource(accessToken, gatewayId, binding.resourcePath());
-                // refEnum list resources carry their entries in "references" instead of "value"
-                JsonElement value = resource.value != null ? resource.value : resource.references;
+                Optional<ResourceDto> fetched = apiClient.tryGetResource(accessToken, gatewayId,
+                        binding.resourcePath());
+                if (fetched.isEmpty()) {
+                    // ADR-014: HTTP 404 is the gateway's definitive answer that this resource does not
+                    // exist here - not a failure. PointTApiClient.tryGetResource() already logged the
+                    // path at DEBUG.
+                    responded++;
+                    handleAbsentResource(binding);
+                    continue;
+                }
+                ResourceDto resource = fetched.get();
+                JsonElement value = effectiveValue(resource);
                 String type = resource.type;
+                String unit = resource.unitOfMeasure;
+                consecutiveAbsentCycles.remove(binding.channelId());
                 State newState;
                 if (value == null) {
                     // Diagnostics: the gateway answered successfully but the envelope carries no
-                    // "value" - PointTApiClient.getResource() already logged the raw body at DEBUG.
+                    // payload at all - PointTApiClient.getResource() already logged the raw body at
+                    // DEBUG.
                     logger.debug(
                             "Resource {} (channel {}) answered without a value (type='{}', writeable={}), "
                                     + "reporting NULL",
                             binding.resourcePath(), binding.channelId(), type, resource.writeable);
                     newState = UnDefType.NULL;
                 } else {
-                    newState = binding.stateReader().apply(new ResourceValue(type == null ? "" : type, value));
+                    newState = binding.stateReader()
+                            .apply(new ResourceValue(type == null ? "" : type, unit == null ? "" : unit, value));
                 }
-                logger.trace("Poll {}: channel={} type={} value={} -> state={}", binding.resourcePath(),
-                        binding.channelId(), type, value, newState);
+                logger.trace("Poll {}: channel={} type={} unit={} value={} -> state={}", binding.resourcePath(),
+                        binding.channelId(), type, unit, value, newState);
                 stateUpdater.accept(binding.channelId(), newState);
-                succeeded++;
+                responded++;
             } catch (PointTAuthException e) {
                 // ADR-009: HTTP 401 (the only status that still reaches this catch - see the class
                 // Javadoc above) still invalidates the token, but no longer aborts the remaining
@@ -232,12 +292,59 @@ public class ResourcePollingSupport {
             }
         }
 
-        logger.debug("Poll cycle for gateway {} finished: {}/{} bindings succeeded", gatewayId, succeeded,
-                bindings.size());
-        if (succeeded > 0) {
+        logger.debug("Poll cycle for gateway {} finished: {}/{} bindings got a response ({} channels unsupported)",
+                gatewayId, responded, bindings.size(), unsupportedChannelIds.size());
+        if (responded > 0) {
             statusUpdater.updateStatus(ThingStatus.ONLINE, ThingStatusDetail.NONE, null);
         } else {
             statusUpdater.updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, lastFailureMessage);
+        }
+    }
+
+    /**
+     * ADR-014: resolves the payload of a fetched resource - {@code value} for scalar resources,
+     * {@code references} or {@code values} for list resources, depending on the gateway.
+     *
+     * @return the payload to hand to the binding's reader, or {@code null} if the envelope carries none
+     */
+    private static @Nullable JsonElement effectiveValue(ResourceDto resource) {
+        if (resource.value != null) {
+            return resource.value;
+        }
+        if (resource.references != null) {
+            return resource.references;
+        }
+        return resource.values;
+    }
+
+    /**
+     * ADR-014: handles a resource the gateway answered HTTP 404 for - see {@link #poll()} for the
+     * rules. Reports {@code UNDEF} and either keeps polling the resource (declared as optionally
+     * absent) or counts the absence until the resource is dropped as unsupported.
+     */
+    private void handleAbsentResource(ChannelResourceBinding binding) {
+        stateUpdater.accept(binding.channelId(), UnDefType.UNDEF);
+        if (binding.optional()) {
+            logger.trace("Resource {} (channel {}) is not present in this cycle, reporting UNDEF",
+                    binding.resourcePath(), binding.channelId());
+            return;
+        }
+
+        Integer previousCycles = consecutiveAbsentCycles.get(binding.channelId());
+        int absentCycles = (previousCycles == null ? 0 : previousCycles) + 1;
+        if (absentCycles >= ABSENT_CYCLES_BEFORE_UNSUPPORTED) {
+            unsupportedChannelIds.add(binding.channelId());
+            consecutiveAbsentCycles.remove(binding.channelId());
+            logger.info(
+                    "Resource {} (channel {}) answered HTTP 404 in {} consecutive poll cycles; this gateway does "
+                            + "not offer it, so it will no longer be polled",
+                    binding.resourcePath(), binding.channelId(), absentCycles);
+        } else {
+            consecutiveAbsentCycles.put(binding.channelId(), absentCycles);
+            logger.debug(
+                    "Resource {} (channel {}) is not present (404 in {} of {} cycles before it is considered "
+                            + "unsupported)",
+                    binding.resourcePath(), binding.channelId(), absentCycles, ABSENT_CYCLES_BEFORE_UNSUPPORTED);
         }
     }
 
@@ -257,6 +364,13 @@ public class ResourcePollingSupport {
         ChannelResourceBinding binding = bindingsByChannelId.get(channelId);
         if (binding == null) {
             logger.debug("Ignoring command {} for unknown channel {}", command, channelId);
+            return;
+        }
+        if (unsupportedChannelIds.contains(channelId)) {
+            // ADR-014: the gateway answered HTTP 404 for this resource in several consecutive poll
+            // cycles, so a write would only produce another 404 warning.
+            logger.debug("Ignoring command {} for channel {} - this gateway does not offer its resource {}", command,
+                    channelId, binding.resourcePath());
             return;
         }
 
