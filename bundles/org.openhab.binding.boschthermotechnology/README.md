@@ -153,6 +153,7 @@ The circuit id in the group name comes from the gateway itself, not from list po
 | `heating-circuit-<circuitId>` | `boost-temperature` | Number:Temperature | RW | Room temperature to be reached during the boost (0.5 °C steps). The tested heat pump answers HTTP 404 for this resource, so the channel reports `UNDEF` there. |
 | `heating-circuit-<circuitId>` | `boost-remaining-time` | Number:Time | R | Remaining time of the currently running boost, `UNDEF` while no boost is running (the resource only exists during a boost, confirmed live). |
 | `dhw-circuit-<circuitId>` | `charge-duration` | Number:Time | RW | Domestic hot water single-charge duration of this DHW circuit (the gateway allows 60–2880 minutes, confirmed live). |
+| `dhw-circuit-<circuitId>` | `charge-remaining-time` | Number:Time | R | Remaining time of the currently running instant charge, `UNDEF` while no charge is running (the resource only exists during a charge, confirmed by the vendor app). |
 | `dhw-circuit-<circuitId>` | `single-charge-setpoint` | Number:Temperature | RW | Domestic hot water single-charge temperature setpoint of this DHW circuit (50–70 °C). |
 | `dhw-circuit-<circuitId>` | `operation-mode` | Number | RW | Domestic hot water operation mode of this DHW circuit: `0`=Off, `1`=Low, `2`=High, `3`=Own program, `4`=Eco (wire values `Off`/`low`/`high`/`ownprogram`/`eco`, confirmed live). |
 | `dhw-circuit-<circuitId>` | `charge` | Switch | RW | Starts or stops a domestic hot water instant charge of this DHW circuit. |
@@ -168,7 +169,10 @@ Cascade installations with more than one heat source are not yet supported — `
 
 A channel the gateway does not offer at all is reported as `UNDEF`, logged once at `INFO` and then no longer polled.
 An `UNDEF` on such a channel therefore means "this gateway does not have that resource", not "the binding failed" — the tested K40 heat pump answers HTTP 404 for `heatSources/chStatus` and `heatingCircuits/hc1/boostTemperature`.
-A resource that only exists while its process runs (such as `boostRemainingTime`) keeps being polled and reports `UNDEF` between runs.
+A resource that only exists while its process runs (such as `boostRemainingTime` or a DHW circuit's `chargeRemainingTime`) keeps being polled and reports `UNDEF` between runs.
+
+All on/off resources of this binding are written as the vendor app writes them: a JSON string, never a JSON boolean.
+The payload is `{"value":"on"}` / `{"value":"off"}` for `away-mode-enabled`, `silent-mode-enabled`, `pool#enabled` and `photovoltaic#enabled`, `{"value":"start"}` / `{"value":"stop"}` for `charge`, and `{"value":"on"}` / `{"value":"off"}` for `reduce-temp-on-alarm` (confirmed against the decompiled MyBuderus app, see [ADR-014](docs/ADR/014-resource-envelope-absence-and-units.md)).
 
 ### `pv` Channels
 

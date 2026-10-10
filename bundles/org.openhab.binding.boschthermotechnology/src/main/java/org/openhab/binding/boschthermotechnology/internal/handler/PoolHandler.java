@@ -68,8 +68,10 @@ public class PoolHandler extends BaseThingHandler {
         updateStatus(ThingStatus.UNKNOWN);
 
         List<ChannelResourceBinding> bindings = List.of(
+                // ADR-014: the vendor app writes pool/enabled with a PutStringModel {"value":"on"|"off"}
+                // (ConnectKeySwimmingPoolProviderImpl), never a JSON boolean.
                 ChannelResourceBinding.readWrite(CHANNEL_POOL_ENABLED, POOL_ENABLED, StateMappers::onOff,
-                        CommandWriters::onOff),
+                        CommandWriters.onOffTokens("on", "off")),
                 ChannelResourceBinding.readWrite(CHANNEL_POOL_SETPOINT_TEMPERATURE, POOL_SETPOINT_TEMPERATURE,
                         StateMappers::temperature, CommandWriters::number),
                 ChannelResourceBinding.readOnly(CHANNEL_POOL_CURRENT_TEMPERATURE, POOL_CURRENT_TEMPERATURE,

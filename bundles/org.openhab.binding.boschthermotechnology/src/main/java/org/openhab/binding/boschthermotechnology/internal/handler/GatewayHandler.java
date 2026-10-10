@@ -196,10 +196,11 @@ public class GatewayHandler extends BaseBridgeHandler implements PointTAccessPro
                         StateMappers::onOff, CommandWriters.onOffTokens("on", "off")),
                 // ADR-014: silent mode declares allowedValues ["off","auto","on"] (observed live
                 // 2026-10-09). A Switch cannot express three states, so "auto" is reported as ON
-                // (activeUnlessOff) instead of looking like an inactive mode. Its write value shape is
-                // still unconfirmed - see docs/OPEN-QUESTIONS.md.
+                // (activeUnlessOff) instead of looking like an inactive mode. The decompiled app
+                // writes it with a PutStringModel {@code {"value":"on"|"off"|"auto"}} - a JSON
+                // boolean is not the vendor's payload shape (see ADR-014).
                 ChannelResourceBinding.readWrite(CHANNEL_SYSTEM_SILENT_MODE_ENABLED, SILENT_MODE_ENABLED,
-                        StateMappers::activeUnlessOff, CommandWriters::onOff),
+                        StateMappers::activeUnlessOff, CommandWriters.onOffTokens("on", "off")),
                 ChannelResourceBinding.readWrite(CHANNEL_SYSTEM_SEASON_OPTIMIZER_MODE, SEASON_OPTIMIZER_MODE,
                         seasonMode::toState, seasonMode::toJson),
                 ChannelResourceBinding.readOnly(CHANNEL_SYSTEM_HOLIDAY_MODE_ACTIVE, HOLIDAY_MODE_ACTIVE,

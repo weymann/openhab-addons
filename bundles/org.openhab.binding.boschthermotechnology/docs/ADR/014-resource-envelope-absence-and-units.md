@@ -99,16 +99,53 @@ already models exactly that for discovery, but polling did not use it.
 - A resource that answers 404 three times because of a flaky cloud reply is not polled again until the
   Thing is re-initialized (the 504 storm in the same capture used a different status, so it does not
   trigger this path).
-- `silent mode = auto` is no longer distinguishable from `on` in openHAB, and the channel still writes
-  a JSON boolean whose acceptance by the gateway is unconfirmed.
+- `silent mode = auto` is no longer distinguishable from `on` in openHAB; the channel writes `"on"`,
+  which the gateway turns into "on", not into "auto".
+
+## Follow-up (2026-10-10): Evidence from the Decompiled Vendor App
+
+The three questions this ADR left open were checked against the decompiled MyBuderus app 4.0.0
+(`C:\Projects\APKs\MyBuderusApp`, jadx output). Its Retrofit interface
+`PointtService` and its input models answer all three:
+
+1. **`heatSources/chStatus` is the correct path** - `PointtService.getCentralHeatingStatus()` is
+   `@GET("gateways/{gatewayId}/resource/heatSources/chStatus")` returning `StringValue`, and the app
+   itself treats a failure as "no such feature" (`...onErrorReturnItem(ActiveSystemFeature.None)`).
+   Its wire values are `"on"`/`"off"` (`CentralHeatingMapperKt.remoteToCentralHeatingStatus`,
+   `LocalConnectKeyFeatureDetectionExtensionsKt.isCHStatusOff`). There is no `hs1`/alternative leaf
+   for it anywhere in the app, so the 404 on this gateway is a device fact, not a wrong path - and
+   because the app also degrades gracefully, `UNDEF` is the expected state here.
+1. **`dhwCircuits/{id}/chargeRemainingTime` exists** -
+   `PointtService.getExtraDhwRemainingTime()` is
+   `@GET("gateways/{gatewayId}/resource{circuitId}/chargeRemainingTime")` returning `FloatValue`, in
+   the same resource family as `chargeDuration`/`singleChargeSetpoint`/`charge`, and the app reads it
+   only while a charge runs (`onErrorReturnItem` on every member of that `Single.zip`). It is
+   therefore added as `dhw-circuit-<id>#charge-remaining-time` (`Number:Time`, read-only, optional).
+1. **On/off resources are written as Strings, never as JSON booleans.** Every corresponding write in
+   `PointtService` takes a `PutStringModel` (`{"value":"..."}`, field annotated
+   `@SerializedName("value")`): `system/awayMode/enabled`, `system/silentMode/enabled`,
+   `pool/enabled`, `pv/enable`, `dhwCircuits/{id}/charge` and `dhwCircuits/{id}/reduceTempOnAlarm`.
+   The wire values come from enums annotated with `@SerializedName`: `SilentMode` uses
+   `"on"`/`"off"`/`"auto"`, `ReduceTempOnAlarm` uses `"on"`/`"off"`, away mode writes the lowercased
+   enum name, pool writes `isOn() ? "on" : "off"` and PV writes `ExtensionsKt.toOnOff(...)` =
+   `"on"`/`"off"`.
+
+Consequences of that evidence:
+
+- `silent-mode-enabled`, `pool#enabled` and `photovoltaic#enabled` now write
+  `CommandWriters.onOffTokens("on", "off")` instead of a JSON boolean.
+- `dhw-circuit-<id>#charge-remaining-time` is added for `dhwCircuits/{id}/chargeRemainingTime`.
+- The `ch-status` channel keeps its path and its ADR-014 absence handling; the "wrong path" question
+  is closed.
+- A zone thermostat child lock is the only on/off write left unconfirmed: `PointtService` has no
+  `childLock` endpoint at all, so no app evidence exists for it.
 
 ### Open Questions
 
-- Which resource reports the central-heating status on a `heatpump_single`, and does
-  `/heatSources/hs1/chStatus` exist? `heatSources/chStatus` answers 404 on this gateway even while the
-  heating runs, so the channel stays `UNDEF` (and is logged once as unsupported) until a capture shows
-  the real path.
-- Does `/dhwCircuits/dhw1/chargeRemainingTime` exist while a DHW single charge runs? The binding never
-  requested it, and a discovery probe cannot decide it - see the alternative above.
-- Does `silent-mode-enabled` accept a JSON boolean write, or does it expect `"on"`/`"off"` strings
-  like `away-mode-enabled` (ADR-011)?
+- Which resource reports the central-heating status on a `heatpump_single`? The vendor app requests
+  exactly `heatSources/chStatus` and tolerates its 404 as "feature not present", so there is no device
+  path that would report it - the channel stays `UNDEF` (logged once as unsupported) on this gateway.
+- Does the gateway accept a JSON boolean for a zone thermostat child lock, or does it expect
+  `"on"`/`"off"` strings like every other on/off resource? The app has no endpoint for it.
+- Are the values `"on"`/`"off"`/`"auto"` for `silent-mode-enabled` accepted case-sensitively? The app
+  only ever writes the lower-case spelling; reading tolerates any case (`activeUnlessOff`).

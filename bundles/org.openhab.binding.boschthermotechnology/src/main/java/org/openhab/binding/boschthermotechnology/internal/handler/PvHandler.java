@@ -78,8 +78,10 @@ public class PvHandler extends BaseThingHandler {
         updateStatus(ThingStatus.UNKNOWN);
 
         List<ChannelResourceBinding> bindings = List.of(
+                // ADR-014: the vendor app writes pv/enable with a PutStringModel {"value":"on"|"off"}
+                // (PointtRacProvider via ExtensionsKt.toOnOff), never a JSON boolean.
                 ChannelResourceBinding.readWrite("photovoltaic#" + CHANNEL_PV_ENABLED, PV_ENABLED, StateMappers::onOff,
-                        CommandWriters::onOff),
+                        CommandWriters.onOffTokens("on", "off")),
                 ChannelResourceBinding.readOnly("photovoltaic#" + CHANNEL_PV_INVERTER_INFO, PV_INVERTER_INFO,
                         StateMappers::rawString),
                 ChannelResourceBinding.readOnly("solar-thermal#" + CHANNEL_SOLAR_COLLECTOR_TEMPERATURE,

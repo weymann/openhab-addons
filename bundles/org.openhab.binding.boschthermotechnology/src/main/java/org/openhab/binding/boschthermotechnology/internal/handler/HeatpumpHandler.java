@@ -14,6 +14,7 @@ package org.openhab.binding.boschthermotechnology.internal.handler;
 
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_DHW_CHARGE;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_DHW_CHARGE_DURATION;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_DHW_CHARGE_REMAINING_TIME;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_DHW_OPERATION_MODE;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_DHW_REDUCE_TEMP_ON_ALARM;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CHANNEL_DHW_SINGLE_CHARGE_SETPOINT;
@@ -32,6 +33,7 @@ import static org.openhab.binding.boschthermotechnology.internal.BoschThermotech
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.BOOST_REMAINING_TIME_TEMPLATE;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.BOOST_TEMPERATURE_TEMPLATE;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.DHW_CHARGE_DURATION_TEMPLATE;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.DHW_CHARGE_REMAINING_TIME_TEMPLATE;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.DHW_CHARGE_TEMPLATE;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.DHW_CIRCUITS_LIST;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.DHW_OPERATION_MODE_TEMPLATE;
@@ -43,6 +45,7 @@ import static org.openhab.binding.boschthermotechnology.internal.BoschThermotech
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.HEAT_SOURCE_ID_DEFAULT;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.HEAT_SOURCE_NUMBER_OF_STARTS;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.HEAT_SOURCE_RETURN_TEMPERATURE;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.HEAT_SOURCE_STATUS_PROBE_CANDIDATES;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.HEAT_SOURCE_WORKING_TIME_TOTAL_SYSTEM;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.MANUAL_ROOM_SETPOINT_TEMPLATE;
 
@@ -129,6 +132,17 @@ public class HeatpumpHandler extends BaseThingHandler {
      */
     private final OptionMapping dhwOperationMode = OptionMapping.ofWireValues("dhw-operation-mode", "Off", "low",
             "high", "ownprogram", "eco");
+
+    /**
+     * Mapping between the {@code compressor-status} channel's Number codes (see the {@code option}
+     * values in {@code thing-types.xml}) and the wire values the vendor app declares in its
+     * {@code CompressorStatus} enum ({@code @SerializedName} order: off, heating, cooling, dhw, pool,
+     * pool_heat, defrost, alarm). The app reads the same resource - {@code /heatSources/compressor/status}
+     * - for the "My Heat Pump" overview, which is why this channel replaces the boiler-oriented
+     * {@code ch-status} on a heat pump (ADR-014). Read-only, so there is no writer counterpart.
+     */
+    private final OptionMapping compressorStatus = OptionMapping.ofWireValues("compressor-status", "off", "heating",
+            "cooling", "dhw", "pool", "pool_heat", "defrost", "alarm");
 
     private final Logger logger = LoggerFactory.getLogger(HeatpumpHandler.class);
 
@@ -284,6 +298,35 @@ public class HeatpumpHandler extends BaseThingHandler {
                 gatewayHandler, config.gatewayId, bindings);
         pollingSupport = support;
         support.start(scheduler, config.refreshInterval);
+
+        probeHeatSourceStatusCandidates(apiClient, accessToken, config.gatewayId);
+    }
+
+    /**
+     * Diagnostic, once per Thing start: some gateways (a K40 heat pump, 2026-10-09) answer HTTP 404 for
+     * {@code heatSources/chStatus}, so {@code ch-status} stays {@code UNDEF}. To find the resource that
+     * reports the central-heating status there, every candidate in
+     * {@link org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths#HEAT_SOURCE_STATUS_PROBE_CANDIDATES}
+     * is read once and logged at {@code INFO} with its HTTP outcome, type, unit and value. Never throws and
+     * never touches channels or the Thing status - a failure here is only logged.
+     */
+    private void probeHeatSourceStatusCandidates(PointTApiClient apiClient, String accessToken, String gatewayId) {
+        for (String path : HEAT_SOURCE_STATUS_PROBE_CANDIDATES) {
+            try {
+                var resource = apiClient.tryGetResource(accessToken, gatewayId, path);
+                if (resource.isPresent()) {
+                    var r = resource.get();
+                    logger.info("Heat-source probe {}: present, type={}, unit={}, value={}", path, r.type,
+                            r.unitOfMeasure,
+                            r.value != null ? r.value : r.references != null ? r.references : r.values);
+                } else {
+                    logger.info("Heat-source probe {}: absent (HTTP 404)", path);
+                }
+            } catch (PointTApiException e) {
+                // PointTAuthException is a PointTApiException; a rejected token is simply retried by the poll loop.
+                logger.info("Heat-source probe {}: failed with HTTP {}: {}", path, e.getHttpStatus(), e.getMessage());
+            }
+        }
     }
 
     private void addHeatingCircuit(List<Channel> channels, List<ChannelResourceBinding> bindings, String groupId,
@@ -325,6 +368,7 @@ public class HeatpumpHandler extends BaseThingHandler {
     private void addDhwCircuit(List<Channel> channels, List<ChannelResourceBinding> bindings, String groupId,
             String circuitId) {
         addChannel(channels, groupId, CHANNEL_DHW_CHARGE_DURATION, "Number:Time", "dhw-charge-duration");
+        addChannel(channels, groupId, CHANNEL_DHW_CHARGE_REMAINING_TIME, "Number:Time", "dhw-charge-remaining-time");
         addChannel(channels, groupId, CHANNEL_DHW_SINGLE_CHARGE_SETPOINT, "Number:Temperature",
                 "dhw-single-charge-setpoint");
         addChannel(channels, groupId, CHANNEL_DHW_OPERATION_MODE, "Number", "dhw-operation-mode");
@@ -334,6 +378,14 @@ public class HeatpumpHandler extends BaseThingHandler {
         bindings.add(ChannelResourceBinding.readWrite(groupChannelId(groupId, CHANNEL_DHW_CHARGE_DURATION),
                 DHW_CHARGE_DURATION_TEMPLATE.formatted(circuitId), StateMappers.durationAs(Units.MINUTE),
                 CommandWriters.numberIn(Units.MINUTE)));
+        // ADR-014: the vendor app reads the remaining time of a running instant charge from
+        // dhwCircuits/{id}/chargeRemainingTime (PointtService.getExtraDhwRemainingTime, FloatValue) and
+        // tolerates its absence with onErrorReturnItem - like boostRemainingTime, the resource only
+        // exists while the charge runs, so it is declared as optionally absent here too.
+        bindings.add(ChannelResourceBinding
+                .readOnly(groupChannelId(groupId, CHANNEL_DHW_CHARGE_REMAINING_TIME),
+                        DHW_CHARGE_REMAINING_TIME_TEMPLATE.formatted(circuitId), StateMappers.durationAs(Units.MINUTE))
+                .asOptional());
         bindings.add(ChannelResourceBinding.readWrite(groupChannelId(groupId, CHANNEL_DHW_SINGLE_CHARGE_SETPOINT),
                 DHW_SINGLE_CHARGE_SETPOINT_TEMPLATE.formatted(circuitId), StateMappers::temperature,
                 CommandWriters::number));
@@ -350,6 +402,7 @@ public class HeatpumpHandler extends BaseThingHandler {
 
     private void addHeatSource(List<Channel> channels, List<ChannelResourceBinding> bindings, String groupId) {
         addChannel(channels, groupId, CHANNEL_HEAT_SOURCE_CH_STATUS, "Switch", "heat-source-ch-status");
+        addChannel(channels, groupId, CHANNEL_HEAT_SOURCE_COMPRESSOR_STATUS, "Number", "heat-source-compressor-status");
         addChannel(channels, groupId, CHANNEL_HEAT_SOURCE_ACTUAL_SUPPLY_TEMPERATURE, "Number:Temperature",
                 "heat-source-actual-supply-temperature");
         addChannel(channels, groupId, CHANNEL_HEAT_SOURCE_RETURN_TEMPERATURE, "Number:Temperature",
@@ -360,6 +413,11 @@ public class HeatpumpHandler extends BaseThingHandler {
 
         bindings.add(ChannelResourceBinding.readOnly(groupChannelId(groupId, CHANNEL_HEAT_SOURCE_CH_STATUS),
                 HEAT_SOURCE_CH_STATUS, StateMappers::activeUnlessOff));
+        // ADR-014: the live compressor state the vendor app shows on its "My Heat Pump" overview. Not
+        // declared as optionally absent: either this gateway reports the resource or it does not, and in
+        // the latter case the ADR-014 absence handling logs it once and stops polling it.
+        bindings.add(ChannelResourceBinding.readOnly(groupChannelId(groupId, CHANNEL_HEAT_SOURCE_COMPRESSOR_STATUS),
+                HEAT_SOURCE_COMPRESSOR_STATUS, this::toCompressorStatusState));
         bindings.add(
                 ChannelResourceBinding.readOnly(groupChannelId(groupId, CHANNEL_HEAT_SOURCE_ACTUAL_SUPPLY_TEMPERATURE),
                         HEAT_SOURCE_ACTUAL_SUPPLY_TEMPERATURE, StateMappers::temperature));
@@ -399,6 +457,17 @@ public class HeatpumpHandler extends BaseThingHandler {
     // cycle just to test a pure conversion.
     State toDhwOperationModeState(ResourceValue resource) {
         return dhwOperationMode.toState(resource);
+    }
+
+    /**
+     * Maps the PointT API's compressor status String onto the {@code compressor-status} channel's
+     * Number code. An unrecognized value is logged and reported as
+     * {@link org.openhab.core.types.UnDefType#UNDEF} rather than failing the whole poll.
+     */
+    // Package-private (not private) so HeatpumpHandlerTest can exercise this mapping directly with
+    // a @ParameterizedTest, per rules/testing-rules.md.
+    State toCompressorStatusState(ResourceValue resource) {
+        return compressorStatus.toState(resource);
     }
 
     JsonElement toDhwOperationModeJson(Command command) {

@@ -148,6 +148,26 @@ class HeatpumpHandlerTest {
     }
 
     @Test
+    void dhwCircuitExposesTheChargeRemainingTimeChannel() throws Exception {
+        // Arrange
+        when(apiClient.listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST))).thenReturn(List.of("hc1"));
+        when(apiClient.listResourceIds(any(), any(), eq(DHW_CIRCUITS_LIST))).thenReturn(List.of("dhw1"));
+        when(apiClient.tryGetResource(any(), any(), any()))
+                .thenReturn(Optional.of(new ResourceDto("x", "floatValue", 0, new JsonPrimitive(60.0))));
+
+        // Act
+        handler.initialize();
+
+        // Assert - ADR-014: the vendor app reads this resource while an instant charge runs, so the
+        // channel exists even though the gateway answers 404 between charges.
+        callback.waitForOnline();
+        for (String channel : new String[] { "charge-duration", "charge-remaining-time" }) {
+            assertTrue(handler.getThing().getChannel("dhw-circuit-dhw1#" + channel) != null,
+                    "Missing DHW charge channel " + channel);
+        }
+    }
+
+    @Test
     void whenNoCircuitsAreReportedThenThingGoesOfflineWithoutWipingChannels() throws Exception {
         // Arrange
         when(apiClient.listResourceIds(any(), any(), eq(HEATING_CIRCUITS_LIST))).thenReturn(List.of());

@@ -12,6 +12,8 @@
  */
 package org.openhab.binding.boschthermotechnology.internal;
 
+import java.util.List;
+
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.openhab.core.thing.ThingTypeUID;
 
@@ -111,6 +113,7 @@ public class BoschThermotechnologyBindingConstants {
 
     // Channel ids - heatpump / dhw-circuit-{n} group
     public static final String CHANNEL_DHW_CHARGE_DURATION = "charge-duration";
+    public static final String CHANNEL_DHW_CHARGE_REMAINING_TIME = "charge-remaining-time";
     public static final String CHANNEL_DHW_SINGLE_CHARGE_SETPOINT = "single-charge-setpoint";
     public static final String CHANNEL_DHW_OPERATION_MODE = "operation-mode";
     public static final String CHANNEL_DHW_CHARGE = "charge";
@@ -221,6 +224,7 @@ public class BoschThermotechnologyBindingConstants {
         public static final String BOOST_TEMPERATURE_TEMPLATE = "/heatingCircuits/%s/boostTemperature";
         public static final String BOOST_REMAINING_TIME_TEMPLATE = "/heatingCircuits/%s/boostRemainingTime";
         public static final String DHW_CHARGE_DURATION_TEMPLATE = "/dhwCircuits/%s/chargeDuration";
+        public static final String DHW_CHARGE_REMAINING_TIME_TEMPLATE = "/dhwCircuits/%s/chargeRemainingTime";
         public static final String DHW_SINGLE_CHARGE_SETPOINT_TEMPLATE = "/dhwCircuits/%s/singleChargeSetpoint";
         public static final String DHW_OPERATION_MODE_TEMPLATE = "/dhwCircuits/%s/operationMode";
         public static final String DHW_CHARGE_TEMPLATE = "/dhwCircuits/%s/charge";
@@ -236,6 +240,20 @@ public class BoschThermotechnologyBindingConstants {
         public static final String HEAT_SOURCE_RETURN_TEMPERATURE = "/heatSources/returnTemperature";
         public static final String HEAT_SOURCE_NUMBER_OF_STARTS = "/heatSources/numberOfStarts";
         public static final String HEAT_SOURCE_WORKING_TIME_TOTAL_SYSTEM = "/heatSources/workingTime/totalSystem";
+
+        /**
+         * Diagnostic only (docs/OPEN-QUESTIONS.md, {@code heat-source-ch-status}): candidate resources that may
+         * report the central-heating/burner status on a gateway that answers HTTP 404 for
+         * {@link #HEAT_SOURCE_CH_STATUS} (observed on a K40 heat pump, 2026-10-09). They are probed once per
+         * Thing start and logged at {@code INFO}; no channel reads them yet. Names are taken from the
+         * MyBuderus app resource inventory ({@code myapp-api-analysis.md}).
+         */
+        public static final List<String> HEAT_SOURCE_STATUS_PROBE_CANDIDATES = List.of("/heatSources/info",
+                "/heatSources/actualHeatDemand", "/heatSources/actualModulation", "/heatSources/emStatus",
+                "/heatSources/standbyMode", "/heatSources/currentEmergencyMode", "/heatSources/compressor/status",
+                "/heatSources/hs1/chStatus", "/heatSources/hs1/compressor/status", "/heatSources/hs1/defrostActive",
+                "/heatSources/hs1/numberOfStarts", "/heatSources/hs1/activefailure", "/heatSources/hs1/type",
+                "/heatSources/systemPressure", "/heatSources/additionalHeater/operationMode");
 
         // PV: list endpoint used by ChildThingDiscoveryService; sc1 is assumed as the single
         // solar-circuit instance id, analogous to HEAT_SOURCE_ID_DEFAULT above, until a

@@ -61,3 +61,21 @@
         order/load-sensitive flake unrelated to this change - its asserts read a plain `ArrayList`
         filled by the discovery listener - and should get a bounded wait plus a thread-safe
         collection in its own change.
+
+## 7. Follow-up from the decompiled vendor app (2026-10-10)
+
+The three questions task 6.1 left open were answered from the decompiled MyBuderus app 4.0.0
+(`C:\Projects\APKs\MyBuderusApp`) - see the "Follow-up" section of ADR-014 for the evidence.
+
+- [x] 7.1 `ch-status`: the app requests exactly `heatSources/chStatus` (`StringValue`, values
+      `"on"`/`"off"`) and tolerates its 404 - the path is confirmed, so only ADR-014's absence handling
+      applies and the channel stays `UNDEF` on a gateway without the resource.
+- [x] 7.2 `dhw-circuit-<id>#charge-remaining-time` added for
+      `dhwCircuits/{id}/chargeRemainingTime` (`Number:Time`, read-only, optional).
+- [x] 7.3 `silent-mode-enabled` writes `"on"`/`"off"` string tokens instead of a JSON boolean.
+- [x] 7.4 Same correction for `pool#enabled` and `photovoltaic#enabled`, which the app also writes
+      with a `PutStringModel` (`"on"`/`"off"`).
+- [x] 7.5 Tests: `HeatpumpHandlerTest` (the new channel exists), `GatewayHandlerTest` (the silent-mode
+      write is a String token).
+- [ ] 7.6 Open: the zone thermostat child lock keeps the JSON-boolean writer - `PointtService` has no
+      `childLock` endpoint, so the app offers no evidence for it (`docs/OPEN-QUESTIONS.md`).

@@ -22,6 +22,7 @@ import static org.mockito.Mockito.when;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CONFIG_GATEWAY_ID;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.AWAY_MODE_ENABLED;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.OUTDOOR_TEMPERATURE;
+import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.ResourcePaths.SILENT_MODE_ENABLED;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_ACCOUNT;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_GATEWAY;
 
@@ -205,6 +206,26 @@ class GatewayHandlerTest {
         // Assert
         String silentModeChannel = new ChannelUID(GATEWAY_UID, "system", "silent-mode-enabled").getAsString();
         assertEquals(OnOffType.ON, callback.getState(silentModeChannel));
+    }
+
+    /**
+     * ADR-014: {@code system/silentMode/enabled} declares {@code allowedValues} {@code ["off","auto","on"]}
+     * (observed live 2026-10-09) and the vendor app writes it with a {@code PutStringModel} - i.e.
+     * {@code {"value":"on"}}, never a JSON boolean.
+     */
+    @Test
+    void silentModeCommandIsWrittenAsStringToken() throws Exception {
+        // Arrange
+        when(apiClient.tryGetResource(any(), any(), any()))
+                .thenReturn(Optional.of(new ResourceDto("x", "stringValue", 1, new JsonPrimitive("off"))));
+        handler.initialize();
+        callback.waitForOnline();
+
+        // Act
+        handler.handleCommand(new ChannelUID(GATEWAY_UID, "system", "silent-mode-enabled"), OnOffType.ON);
+
+        // Assert
+        verify(apiClient).putResource(eq("token"), eq("gw1"), eq(SILENT_MODE_ENABLED), eq(new JsonPrimitive("on")));
     }
 
     @Test

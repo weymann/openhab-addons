@@ -457,6 +457,7 @@
 		<label>Domestic Hot Water</label>
 		<channels>
 			<channel id="charge-duration" typeId="dhw-charge-duration"/>
+			<channel id="charge-remaining-time" typeId="dhw-charge-remaining-time"/>
 			<channel id="single-charge-setpoint" typeId="dhw-single-charge-setpoint"/>
 			<channel id="operation-mode" typeId="dhw-operation-mode"/>
 			<channel id="charge" typeId="dhw-charge"/>
@@ -569,6 +570,14 @@
 		<label>DHW Charge Duration</label>
 		<description>Domestic hot water single-charge duration of this DHW circuit, the gateway allows 60 to 2880 minutes.</description>
 		<state min="60" max="2880" step="1" pattern="%d %unit%"/>
+	</channel-type>
+
+	<channel-type id="dhw-charge-remaining-time">
+		<item-type>Number:Time</item-type>
+		<label>DHW Charge Remaining Time</label>
+		<description>Remaining time of the currently running instant charge of this DHW circuit, empty while no charge is
+			running.</description>
+		<state readOnly="true" pattern="%.0f %unit%"/>
 	</channel-type>
 
 	<channel-type id="dhw-single-charge-setpoint">
