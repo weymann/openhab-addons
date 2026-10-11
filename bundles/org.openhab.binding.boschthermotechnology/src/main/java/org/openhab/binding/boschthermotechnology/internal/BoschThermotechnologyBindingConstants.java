@@ -88,11 +88,44 @@ public class BoschThermotechnologyBindingConstants {
      */
     public static final String CONFIG_AUTH_URL = "authUrl";
 
+    // Local API (ADR-016) - gateway bridge configuration and storage keys.
+
+    /** Hostname or IP address of the gateway on the local network; also the mDNS discovery property. */
+    public static final String CONFIG_GATEWAY_ADDRESS = "gatewayAddress";
+
+    /** {@code Login} value printed on the gateway label, used only to create a Local API token. */
+    public static final String CONFIG_GATEWAY_LOGIN = "gatewayLogin";
+
+    /**
+     * {@code Pass} value printed on the gateway label, with all hyphens removed. Used only to create a
+     * Local API token, which is then stored instead - so this is needed for pairing only.
+     */
+    public static final String CONFIG_GATEWAY_PASSWORD = "gatewayPassword";
+
+    /** Which backend the gateway and its child things read from: {@code CLOUD}, {@code LOCAL} or {@code AUTO}. */
+    public static final String CONFIG_API_SOURCE = "apiSource";
+
+    /** Option values of {@link #CONFIG_API_SOURCE}; must match {@code ApiSource} in the handler. */
+    public static final String API_SOURCE_CLOUD = "CLOUD";
+    public static final String API_SOURCE_LOCAL = "LOCAL";
+    public static final String API_SOURCE_AUTO = "AUTO";
+
+    /** Client name this openHAB instance reports to the gateway when creating an access token. */
+    public static final String LOCAL_API_CLIENT_NAME = "openhab";
+
+    /** What the gateway calls this API in the mDNS service it advertises. */
+    public static final String MDNS_SERVICE_TYPE = "_hvac-open-api._tcp.local.";
+
     // Channel group ids of the gateway bridge (see thing-types.xml). The gateway's channels are always
     // addressed as "<group>#<channel>" (the format ChannelUID#getId() returns for grouped channels) -
     // using the bare channel id silently updates a channel that does not exist.
     public static final String GROUP_GATEWAY_SYSTEM = "system";
     public static final String GROUP_GATEWAY_NOTIFICATIONS = "notifications";
+    public static final String GROUP_GATEWAY_LOCAL_API = "local-api";
+
+    // Channel ids - gateway local-api group (group-qualified)
+    public static final String CHANNEL_LOCAL_API_PAIRING = GROUP_GATEWAY_LOCAL_API + "#pairing";
+    public static final String CHANNEL_LOCAL_API_STATUS = GROUP_GATEWAY_LOCAL_API + "#status";
 
     // Channel ids - gateway system group (group-qualified)
     public static final String CHANNEL_SYSTEM_OUTDOOR_TEMPERATURE = GROUP_GATEWAY_SYSTEM + "#outdoor-temperature";

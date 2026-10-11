@@ -58,9 +58,9 @@ import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.binding.boschthermotechnology.internal.api.PointTApiClient;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTApiException;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTAuthException;
+import org.openhab.binding.boschthermotechnology.internal.api.ResourceApi;
 import org.openhab.binding.boschthermotechnology.internal.config.SubThingConfiguration;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ChannelResourceBinding;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.CommandWriters;
@@ -198,7 +198,7 @@ public class HeatpumpHandler extends BaseThingHandler {
         }
 
         String accessToken;
-        PointTApiClient apiClient;
+        ResourceApi apiClient;
         try {
             accessToken = gatewayHandler.getValidAccessToken();
             apiClient = gatewayHandler.getApiClient();
@@ -312,7 +312,7 @@ public class HeatpumpHandler extends BaseThingHandler {
      * is read once and logged at {@code INFO} with its HTTP outcome, type, unit and value. Never throws and
      * never touches channels or the Thing status - a failure here is only logged.
      */
-    private void probeHeatSourceStatusCandidates(PointTApiClient apiClient, String accessToken, String gatewayId) {
+    private void probeHeatSourceStatusCandidates(ResourceApi apiClient, String accessToken, String gatewayId) {
         for (String path : HEAT_SOURCE_STATUS_PROBE_CANDIDATES) {
             try {
                 var resource = apiClient.tryGetResource(accessToken, gatewayId, path);

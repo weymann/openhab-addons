@@ -13,9 +13,9 @@
 package org.openhab.binding.boschthermotechnology.internal.handler;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
-import org.openhab.binding.boschthermotechnology.internal.api.PointTApiClient;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTApiException;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTAuthException;
+import org.openhab.binding.boschthermotechnology.internal.api.ResourceApi;
 
 /**
  * The {@link PointTAccessProvider} is implemented by every bridge handler that a child handler
@@ -37,7 +37,7 @@ public interface PointTAccessProvider {
     /**
      * @return a ready-to-use API client for calling the PointT API.
      */
-    PointTApiClient getApiClient();
+    ResourceApi getApiClient();
 
     /**
      * Returns a currently valid access token, refreshing it first if necessary.

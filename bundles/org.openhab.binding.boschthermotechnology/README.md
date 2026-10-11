@@ -47,6 +47,7 @@ Not every gateway has all eight child things — which ones apply depends on the
 ## Discovery
 
 Once an `account` Bridge is authorized (see [Account Authorization](#account-authorization) below), it automatically discovers every gateway registered to that account through the PointT API and lists it in the Inbox.
+Independently of the account, gateways are also discovered on the local network through mDNS (service `_hvac-open-api._tcp.local.`); those results carry the gateway's LAN address and preselect the `LOCAL` API source, see [Local API](#local-api).
 Once a `gateway` Bridge in turn comes online, it probes the PointT API for the child things that gateway actually has (heat pump circuits, PV/solar-thermal, pool, ventilation, RF zone thermostats, AC units) and lists whichever ones it finds in the Inbox.
 `water-softener` is never proposed by discovery, since its resource path is unconfirmed — see [Supported Things](#supported-things).
 
@@ -97,7 +98,48 @@ If you prefer not to run a script, open the `authUrl` in a browser and log in, t
 | Name | Type | Description | Default | Required | Advanced |
 |------|------|--------------|---------|----------|----------|
 | `gatewayId` | text | The gateway id assigned by the PointT API. Filled in automatically by discovery. | N/A | yes | yes |
+| `apiSource` | text | Where the values are read from: `CLOUD` (PointT cloud only), `LOCAL` (the gateway's own Local API) or `AUTO` (Local API when paired, cloud otherwise). Commands are always written to the cloud. | `CLOUD` | no | no |
+| `gatewayAddress` | text | Hostname or IP address of the gateway on the local network. Filled in automatically by mDNS discovery. Only needed for `LOCAL` and `AUTO`. | N/A | no | no |
+| `gatewayLogin` | text | The `Login` value printed on the gateway label. Only needed once, to create a Local API token (see [Local API Pairing](#local-api-pairing)). | N/A | no | no |
+| `gatewayPassword` | text | The `Pass` value printed on the gateway label, **with all hyphens removed**. Only needed once, like the login. | N/A | no | no |
 | `refreshInterval` | integer | Interval the gateway's own system resources are polled, in seconds. | 60 | no | yes |
+
+#### Firmware Prerequisite for the Local API
+
+The gateway's own Local API — which the `LOCAL` and `AUTO` API sources use — requires **gateway firmware version `15.00.01` or newer**.
+This is a hard requirement of the gateway itself, not of this binding: older firmware does not serve the API on the local network at all.
+The firmware version in use is reported as the `firmwareVersion` Thing property of the `gateway` Thing, so it can be checked without logging into the gateway.
+With older firmware, leave `apiSource` at its `CLOUD` default; nothing else in this binding is affected.
+
+### Local API
+
+Next to the PointT cloud API, a K 40 RF / MX400 gateway (the Bosch Connect-Key K 40 RF and the Buderus MX400 are the same hardware under different brand names) also offers a documented API on the local network.
+It is served on two HTTPS ports of the gateway itself: port `9442` for access tokens and port `9443` for the resources.
+The binding uses it when `apiSource` is set to `LOCAL` or `AUTO` — see [ADR-016](docs/ADR/016-local-api-and-dual-source.md) for the design and for the reasoning behind each restriction below.
+
+What the Local API is good for:
+
+- Reads no longer pass through the cloud, so they are faster and keep working while the cloud is unreachable.
+- It exposes a few resources the cloud API does not, for example the burner/flame status.
+
+Its restrictions, at the time of writing:
+
+- It is **read-only**, so all commands (setpoints, boost, DHW charge, away/silent mode) are written through the cloud regardless of `apiSource`. A `gatewayId` is therefore required even in `LOCAL` mode.
+- It reports some values with a different unit than the cloud (for example a boost duration in minutes where the cloud reports hours). That is why the source is fixed per Thing and not switched per read.
+- Its certificate carries a device identifier instead of the gateway's hostname or IP address, so it cannot pass hostname verification. The binding therefore does not verify the gateway's certificate for these connections; traffic stays encrypted. Use the Local API only on a network you trust.
+- It is addressed by host name or IP address, which the cloud API does not know. A gateway that is reachable both ways therefore appears twice in the Inbox: once from the cloud discovery (by gateway id) and once from mDNS (by address). Pick the one matching your `apiSource`.
+
+#### Local API Pairing
+
+Pairing is required once per gateway, and it needs the `Login` and `Pass` values printed on the gateway label plus physical access to the device:
+
+1. Set `gatewayAddress` (mDNS discovery fills this in automatically), `gatewayLogin` and `gatewayPassword` — for the password, remove all hyphens from the printed value.
+1. Switch the `pairing` channel of the `local-api` channel group `ON`, or simply re-save the Thing configuration. The `local-api#status` channel and the Thing status report what happens next.
+1. Within five minutes, press the **WLAN** and **Wireless** buttons on the gateway simultaneously for about one second, until the LEDs briefly blink blue.
+1. The binding then requests an access token and stores it. The token does not expire, so this is a one-time step; it does not have to be repeated after an openHAB restart.
+
+If the five minutes pass, the Thing reports that pairing did not complete and the `pairing` channel can be switched `ON` again.
+The gateway answers HTTP `412 physical_proximity_unproven` until the buttons have been pressed; that answer is expected while pairing is running and is not an error.
 
 ### `heatpump`, `pv`, `pool`, `ventilation-zone`, `energy-monitoring`, `ac-unit`, `water-softener` Thing Configuration
 
@@ -136,6 +178,8 @@ Use the group id together with the channel id (`<group>#<channel>`) when linking
 | `system` | `season-optimizer-mode` | Number | RW | Season optimizer mode: 0 = Off, 1 = Automatic, 2 = Forced heating (wire values `off`/`automatic`/`forcedHeat`, confirmed live). |
 | `system` | `holiday-mode-active` | Switch | R | ON while at least one holiday mode is active (confirmed live: the resource answers a `values` list, an inactive list carries a single empty entry). |
 | `notifications` | `active` | Number | R | Number of active notifications/faults (confirmed live: the resource answers an `errorList` with a `values` array). |
+| `local-api` | `pairing` | Switch | RW | Switching it ON starts a pairing attempt with the gateway's Local API, see [Local API Pairing](#local-api-pairing). Switching it OFF cancels a running attempt. |
+| `local-api` | `status` | String | R | Whether the Local API is paired, and which source the gateway's values are currently read from. |
 
 In addition to the channels above, the `gateway` Thing exposes `serialId`, `firmwareVersion`, and `hardwareVersion` as read-only Thing properties (visible in the Properties panel).
 These are refreshed once a day on their own schedule, independent of `refreshInterval` and the regular channel poll, since this metadata rarely changes.

@@ -38,9 +38,9 @@ import java.util.List;
 import java.util.Set;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
-import org.openhab.binding.boschthermotechnology.internal.api.PointTApiClient;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTApiException;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTAuthException;
+import org.openhab.binding.boschthermotechnology.internal.api.ResourceApi;
 import org.openhab.binding.boschthermotechnology.internal.config.GatewayConfiguration;
 import org.openhab.binding.boschthermotechnology.internal.handler.GatewayHandler;
 import org.openhab.core.config.discovery.AbstractDiscoveryService;
@@ -106,7 +106,7 @@ public class ChildThingDiscoveryService extends AbstractDiscoveryService {
 
         try {
             String accessToken = gatewayHandler.getValidAccessToken();
-            PointTApiClient apiClient = gatewayHandler.getApiClient();
+            ResourceApi apiClient = gatewayHandler.getApiClient();
 
             boolean hasHeatpump = !apiClient.listResourceIds(accessToken, gatewayId, HEATING_CIRCUITS_LIST).isEmpty()
                     || !apiClient.listResourceIds(accessToken, gatewayId, DHW_CIRCUITS_LIST).isEmpty();
@@ -185,7 +185,7 @@ public class ChildThingDiscoveryService extends AbstractDiscoveryService {
      * @return {@code true} only if the resource answered with a 2xx response
      * @throws PointTAuthException if the access token was rejected
      */
-    private boolean probeOptionalResource(PointTApiClient apiClient, String accessToken, String gatewayId, String path)
+    private boolean probeOptionalResource(ResourceApi apiClient, String accessToken, String gatewayId, String path)
             throws PointTAuthException {
         try {
             boolean present = apiClient.tryGetResource(accessToken, gatewayId, path).isPresent();

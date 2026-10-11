@@ -26,9 +26,10 @@ import java.util.function.Function;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
-import org.openhab.binding.boschthermotechnology.internal.api.PointTApiClient;
+import org.eclipse.jetty.http.HttpStatus;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTApiException;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTAuthException;
+import org.openhab.binding.boschthermotechnology.internal.api.ResourceApi;
 import org.openhab.binding.boschthermotechnology.internal.dto.ResourceDto;
 import org.openhab.binding.boschthermotechnology.internal.handler.PointTAccessProvider;
 import org.openhab.core.thing.ThingStatus;
@@ -60,6 +61,11 @@ import com.google.gson.JsonElement;
  * resolution for list resources, the HTTP 404 handling and the pass-through of the gateway-declared
  * unit to the readers - see {@link #poll()} for the resulting contract.
  *
+ * <p>
+ * ADR-015 "HTTP 403 Is a Definitive Resource Answer, Like HTTP 404" extended that absence handling to
+ * HTTP 403, so a resource this account is not permitted to read also stops consuming a request per
+ * cycle - see {@link #handleForbiddenResource}.
+ *
  * @author Bernd Weymann - Initial contribution
  */
 @NonNullByDefault
@@ -90,6 +96,16 @@ public class ResourcePollingSupport {
      */
     private static final int ABSENT_CYCLES_BEFORE_UNSUPPORTED = 3;
 
+    /**
+     * ADR-015: how many consecutive poll cycles a resource may answer HTTP 403 ({@code "User is
+     * unauthorized to access this resource"}) before it is treated as unsupported by this gateway and
+     * dropped from the loop. A 403 is as definitive as a 404 for a poll loop: retrying it every cycle
+     * cannot succeed, because the account's permission does not change between cycles - only a
+     * re-authorization or a different account would. The threshold matches
+     * {@link #ABSENT_CYCLES_BEFORE_UNSUPPORTED} so a single flaky answer cannot disable a channel.
+     */
+    private static final int FORBIDDEN_CYCLES_BEFORE_UNSUPPORTED = 3;
+
     private @Nullable ScheduledFuture<?> pollingFuture;
     private @Nullable ScheduledExecutorService scheduler;
 
@@ -104,6 +120,14 @@ public class ResourcePollingSupport {
      * absent (ADR-014). Only touched from the {@code synchronized} {@link #poll()}.
      */
     private final Map<String, Integer> consecutiveAbsentCycles = new HashMap<>();
+
+    /**
+     * Consecutive HTTP 403 answers per channel (ADR-015). Kept separate from
+     * {@link #consecutiveAbsentCycles} so the two counters cannot dilute each other: a resource that
+     * alternates between 403 and 404 is still the same unreachable resource three cycles later.
+     * Only touched from the {@code synchronized} {@link #poll()}.
+     */
+    private final Map<String, Integer> consecutiveForbiddenCycles = new HashMap<>();
 
     public ResourcePollingSupport(BiConsumer<String, State> stateUpdater, ThingStatusUpdater statusUpdater,
             PointTAccessProvider accessProvider, String gatewayId, List<ChannelResourceBinding> bindings) {
@@ -159,7 +183,7 @@ public class ResourcePollingSupport {
      * fails the whole update once none of them could be fetched.
      *
      * <p>
-     * ADR-014: the fetch goes through {@link PointTApiClient#tryGetResource}, so an HTTP 404 is the
+     * ADR-014: the fetch goes through {@link ResourceApi#tryGetResource}, so an HTTP 404 is the
      * gateway's definitive "this resource does not exist here" instead of a failure. Such a resource
      * reports {@link UnDefType#UNDEF}, contributes no failure message and counts as a response for the
      * Thing status. A binding can declare via {@link ChannelResourceBinding#asOptional()} that its
@@ -174,6 +198,13 @@ public class ResourcePollingSupport {
      * the gateway.
      *
      * <p>
+     * ADR-015 "HTTP 403 Is a Definitive Resource Answer, Like HTTP 404": a 403 is handled the same way
+     * as a 404 - the channel reports {@code UNDEF}, the answer counts as a response for the Thing status
+     * and the resource is dropped from the loop after {@link #FORBIDDEN_CYCLES_BEFORE_UNSUPPORTED}
+     * consecutive cycles. It differs from a 404 only in that the threshold also applies to resources
+     * declared as optionally absent, since a permission gap is not a resource that comes and goes.
+     *
+     * <p>
      * ADR-009 "HTTP 401 vs. 403 Classification": a {@link PointTAuthException} (HTTP 401) gets the
      * exact same per-binding isolation - it no longer aborts the remaining bindings either. It
      * still invalidates the access token (a 401 means the token really is dead), but the loop keeps
@@ -183,7 +214,7 @@ public class ResourcePollingSupport {
      * HTTP 403 on one resource turned out to be a permission gap specific to that resource, not a
      * dead token, yet it aborted the other two bound resources on that Thing unnecessarily. HTTP
      * 403 is no longer classified as {@link PointTAuthException} at all as of ADR-009 - see
-     * {@link PointTApiClient#getResource} - so it already falls into the plain
+     * {@link ResourceApi#getResource} - so it already falls into the plain
      * {@link PointTApiException} branch below without any special-casing here.
      *
      * <p>
@@ -203,7 +234,7 @@ public class ResourcePollingSupport {
     @SuppressWarnings("null")
     public synchronized void poll() {
         String accessToken;
-        PointTApiClient apiClient;
+        ResourceApi apiClient;
         try {
             accessToken = accessProvider.getValidAccessToken();
             apiClient = accessProvider.getApiClient();
@@ -230,7 +261,7 @@ public class ResourcePollingSupport {
                         binding.resourcePath());
                 if (fetched.isEmpty()) {
                     // ADR-014: HTTP 404 is the gateway's definitive answer that this resource does not
-                    // exist here - not a failure. PointTApiClient.tryGetResource() already logged the
+                    // exist here - not a failure. ResourceApi.tryGetResource() already logged the
                     // path at DEBUG.
                     responded++;
                     handleAbsentResource(binding);
@@ -241,10 +272,11 @@ public class ResourcePollingSupport {
                 String type = resource.type;
                 String unit = resource.unitOfMeasure;
                 consecutiveAbsentCycles.remove(binding.channelId());
+                consecutiveForbiddenCycles.remove(binding.channelId());
                 State newState;
                 if (value == null) {
                     // Diagnostics: the gateway answered successfully but the envelope carries no
-                    // payload at all - PointTApiClient.getResource() already logged the raw body at
+                    // payload at all - ResourceApi.getResource() already logged the raw body at
                     // DEBUG.
                     logger.debug(
                             "Resource {} (channel {}) answered without a value (type='{}', writeable={}), "
@@ -260,15 +292,24 @@ public class ResourcePollingSupport {
                 stateUpdater.accept(binding.channelId(), newState);
                 responded++;
             } catch (PointTAuthException e) {
-                // ADR-009: HTTP 401 (the only status that still reaches this catch - see the class
-                // Javadoc above) still invalidates the token, but no longer aborts the remaining
-                // bindings in this cycle; isolated exactly like the PointTApiException branch below.
+                // ADR-009: HTTP 401 (the only status that reaches PointTAuthException at all - see
+                // the shared HTTP send path in the cloud client) still invalidates the token, but no
+                // longer aborts the remaining bindings in this cycle; isolated exactly like the
+                // PointTApiException branch below.
                 accessProvider.invalidateAccessToken();
                 logger.debug("Access token rejected for {}, will retry after refresh: {}", binding.resourcePath(),
                         e.getMessage());
                 stateUpdater.accept(binding.channelId(), UnDefType.UNDEF);
                 lastFailureMessage = e.getMessage();
             } catch (PointTApiException e) {
+                if (e.getHttpStatus() == HttpStatus.FORBIDDEN_403) {
+                    // ADR-015: a 403 is as definitive as a 404 - the account is not permitted to read
+                    // this resource, and no number of retries changes that. Before ADR-015 this fell
+                    // through to the generic failure branch below, so a denied resource was fetched
+                    // and logged again in every single cycle for the lifetime of the Thing.
+                    handleForbiddenResource(binding);
+                    continue;
+                }
                 logger.debug("Poll failed for {}: {}", binding.resourcePath(), e.getMessage());
                 stateUpdater.accept(binding.channelId(), UnDefType.UNDEF);
                 lastFailureMessage = e.getMessage();
@@ -345,6 +386,40 @@ public class ResourcePollingSupport {
                     "Resource {} (channel {}) is not present (404 in {} of {} cycles before it is considered "
                             + "unsupported)",
                     binding.resourcePath(), binding.channelId(), absentCycles, ABSENT_CYCLES_BEFORE_UNSUPPORTED);
+        }
+    }
+
+    /**
+     * ADR-015: handles a resource the gateway answered HTTP 403 for - it exists (or is not reachable at
+     * all), but this account is not permitted to read it. Reports {@code UNDEF}, counts as "the gateway
+     * responded" for the Thing status (a permission gap is not a communication failure), and drops the
+     * resource from the loop once the 403 is confirmed across {@link
+     * #FORBIDDEN_CYCLES_BEFORE_UNSUPPORTED} consecutive cycles.
+     *
+     * <p>
+     * Unlike {@link #handleAbsentResource} this counts for optional resources too: "this resource is
+     * momentarily not there" (the optional case, e.g. a remaining time that only exists while its
+     * process runs) and "this account may not read this resource" are different conditions, and only
+     * the first one justifies an unbounded retry.
+     */
+    private void handleForbiddenResource(ChannelResourceBinding binding) {
+        stateUpdater.accept(binding.channelId(), UnDefType.UNDEF);
+
+        Integer previousCycles = consecutiveForbiddenCycles.get(binding.channelId());
+        int forbiddenCycles = (previousCycles == null ? 0 : previousCycles) + 1;
+        if (forbiddenCycles >= FORBIDDEN_CYCLES_BEFORE_UNSUPPORTED) {
+            unsupportedChannelIds.add(binding.channelId());
+            consecutiveForbiddenCycles.remove(binding.channelId());
+            logger.info(
+                    "Resource {} (channel {}) answered HTTP 403 in {} consecutive poll cycles; this account is not "
+                            + "permitted to read it, so it will no longer be polled",
+                    binding.resourcePath(), binding.channelId(), forbiddenCycles);
+        } else {
+            consecutiveForbiddenCycles.put(binding.channelId(), forbiddenCycles);
+            logger.debug(
+                    "Resource {} (channel {}) is not permitted for this account (403 in {} of {} cycles before it is "
+                            + "considered unsupported)",
+                    binding.resourcePath(), binding.channelId(), forbiddenCycles, FORBIDDEN_CYCLES_BEFORE_UNSUPPORTED);
         }
     }
 

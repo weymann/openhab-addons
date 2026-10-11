@@ -67,7 +67,9 @@ import com.google.gson.JsonPrimitive;
  * HTTP-404 handling and the unsupported-resource threshold covered here: every test stubs
  * {@link PointTApiClient#tryGetResource} rather than {@link PointTApiClient#getResource}, because a
  * 404 is the gateway's way of saying "this resource does not exist here" - see that ADR for the
- * rules these tests pin down.
+ * rules these tests pin down. ADR-015 "HTTP 403 Is a Definitive Resource Answer, Like HTTP 404"
+ * extended the same treatment to HTTP 403, which is why several tests here stub a
+ * {@link HttpStatus#FORBIDDEN_403} {@link PointTApiException} instead of an absent resource.
  *
  * <p>
  * {@code @SuppressWarnings("null")}: Mockito is not designed with null type annotations in mind,
@@ -129,6 +131,12 @@ class ResourcePollingSupportTest {
     /** Stubs a resource the gateway answers with HTTP 404 - {@code tryGetResource}'s "not present". */
     private void stubAbsent(String path) throws Exception {
         when(apiClient.tryGetResource(any(), any(), eq(path))).thenReturn(Optional.empty());
+    }
+
+    /** Stubs a resource this account is not permitted to read - HTTP 403, see ADR-015. */
+    private void stubForbidden(String path) throws Exception {
+        when(apiClient.tryGetResource(any(), any(), eq(path))).thenThrow(
+                new PointTApiException("User is unauthorized to access this resource", HttpStatus.FORBIDDEN_403));
     }
 
     private void stubStringResource(String path, String value) throws Exception {
@@ -409,12 +417,108 @@ class ResourcePollingSupportTest {
     }
 
     @Test
+    void whenResourceAnswersForbiddenThenChannelIsUndefAndThingStaysOnline() throws Exception {
+        // Arrange - ADR-015: HTTP 403 means the account may not read this resource. The gateway did
+        // answer, so this is a resource condition, not a communication failure - the same Thing-status
+        // treatment an answered 404 gets (ADR-014).
+        stubForbidden(PATH_A);
+        stubStringResource(PATH_B, "valueB");
+
+        // Act
+        support.poll();
+
+        // Assert
+        assertEquals(UnDefType.UNDEF, states.get(CHANNEL_A));
+        assertEquals(new StringType("valueB"), states.get(CHANNEL_B));
+        assertEquals(1, statusUpdates.size());
+        assertEquals(ThingStatus.ONLINE, statusUpdates.get(0).status());
+        assertEquals(ThingStatusDetail.NONE, statusUpdates.get(0).detail());
+    }
+
+    @Test
+    void whenResourceAnswersForbiddenInThreeConsecutiveCyclesThenItIsNoLongerPolled() throws Exception {
+        // Arrange - a permission gap does not go away by retrying, so the resource must stop
+        // consuming a request per cycle exactly like a 404 one does (ADR-015)
+        stubForbidden(PATH_A);
+        stubStringResource(PATH_B, "valueB");
+
+        // Act
+        for (int cycle = 0; cycle < 4; cycle++) {
+            support.poll();
+        }
+
+        // Assert - fetched in the first three cycles, dropped from the fourth on
+        verify(apiClient, times(3)).tryGetResource(any(), any(), eq(PATH_A));
+        assertEquals(UnDefType.UNDEF, states.get(CHANNEL_A));
+        assertEquals(new StringType("valueB"), states.get(CHANNEL_B));
+    }
+
+    @Test
+    void whenOptionalResourceAnswersForbiddenThreeTimesThenItIsNoLongerPolled() throws Exception {
+        // Arrange - ADR-015: "optionally absent" covers a resource that comes and goes (404), not a
+        // resource this account is not allowed to read - a 403 counts for optional resources too
+        ResourcePollingSupport optionalSupport = createSupport(
+                ChannelResourceBinding.readOnly(CHANNEL_A, PATH_A, StateMappers::rawString).asOptional());
+        when(accessProvider.getValidAccessToken()).thenReturn("token");
+        when(accessProvider.getApiClient()).thenReturn(apiClient);
+        stubForbidden(PATH_A);
+        stubStringResource(PATH_B, "valueB");
+
+        // Act - one cycle more than the threshold, the same shape as the 404 test above
+        for (int cycle = 0; cycle < 4; cycle++) {
+            optionalSupport.poll();
+        }
+
+        // Assert
+        verify(apiClient, times(3)).tryGetResource(any(), any(), eq(PATH_A));
+        assertEquals(UnDefType.UNDEF, states.get(CHANNEL_A));
+    }
+
+    @Test
+    void whenResourceAnswersForbiddenTwiceThenPresentAgainThenItKeepsBeingPolled() throws Exception {
+        // Arrange - a transient 403 (e.g. a permission that is granted between cycles) must not
+        // disable a working channel permanently
+        stubForbidden(PATH_A);
+        stubStringResource(PATH_B, "valueB");
+        support.poll();
+        support.poll();
+
+        // Act
+        stubStringResource(PATH_A, "valueA");
+        support.poll();
+        support.poll();
+
+        // Assert
+        verify(apiClient, times(4)).tryGetResource(any(), any(), eq(PATH_A));
+        assertEquals(new StringType("valueA"), states.get(CHANNEL_A));
+    }
+
+    @Test
     void whenCommandArrivesForAnUnsupportedChannelThenNothingIsWritten() throws Exception {
         // Arrange - three 404 cycles mark the resource as unsupported (ADR-014)
         ResourcePollingSupport writable = createWritableSupport();
         when(accessProvider.getValidAccessToken()).thenReturn("token");
         when(accessProvider.getApiClient()).thenReturn(apiClient);
         stubAbsent(PATH_A);
+        for (int cycle = 0; cycle < 3; cycle++) {
+            writable.poll();
+        }
+
+        // Act
+        writable.handleCommand(CHANNEL_A, OnOffType.ON);
+
+        // Assert
+        verify(apiClient, never()).putResource(any(), any(), any(), any(JsonElement.class));
+    }
+
+    @Test
+    void whenCommandArrivesForAForbiddenChannelThenNothingIsWritten() throws Exception {
+        // Arrange - ADR-015: after three 403 cycles the channel counts as unsupported, so a write
+        // must not be attempted either
+        ResourcePollingSupport writable = createWritableSupport();
+        when(accessProvider.getValidAccessToken()).thenReturn("token");
+        when(accessProvider.getApiClient()).thenReturn(apiClient);
+        stubForbidden(PATH_A);
         for (int cycle = 0; cycle < 3; cycle++) {
             writable.poll();
         }

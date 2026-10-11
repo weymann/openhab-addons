@@ -69,6 +69,9 @@
 			<channel-group id="notifications" typeId="notifications-group">
 				<label>Notifications</label>
 			</channel-group>
+			<channel-group id="local-api" typeId="local-api-group">
+				<label>Local API</label>
+			</channel-group>
 		</channel-groups>
 
 		<properties>
@@ -79,6 +82,47 @@
 			<parameter name="gatewayId" type="text" required="true">
 				<label>Gateway ID</label>
 				<description>The gateway id assigned by the PointT API. Filled in automatically by discovery.</description>
+			</parameter>
+			<parameter name="apiSource" type="text">
+				<label>API Source</label>
+				<description>
+					Where the values are read from. CLOUD uses the PointT cloud API only, LOCAL uses the gateway's
+					own Local
+					API on your network (requires gateway firmware 15.00.01 or newer and pairing), AUTO
+					uses LOCAL when it is paired and
+					falls back to CLOUD otherwise. Writes always go to the cloud.
+				</description>
+				<options>
+					<option value="CLOUD">Cloud API only</option>
+					<option value="LOCAL">Local API only</option>
+					<option value="AUTO">Automatic (prefer Local API)</option>
+				</options>
+				<default>CLOUD</default>
+			</parameter>
+			<parameter name="gatewayAddress" type="text" required="false">
+				<label>Gateway Address</label>
+				<description>
+					Hostname or IP address of the gateway on the local network. Filled in automatically by mDNS
+					discovery.
+					Required for LOCAL and AUTO.
+				</description>
+			</parameter>
+			<parameter name="gatewayLogin" type="text" required="false">
+				<label>Gateway Login</label>
+				<description>
+					The "Login" value printed on the gateway label. Used once to create a Local API access token
+					while
+					pairing; the token is stored afterwards.
+				</description>
+			</parameter>
+			<parameter name="gatewayPassword" type="text" required="false">
+				<label>Gateway Password</label>
+				<description>
+					The "Pass" value printed on the gateway label, with all hyphens removed. Used once while
+					pairing, like
+					the login.
+				</description>
+				<context>password</context>
 			</parameter>
 			<parameter name="refreshInterval" type="integer" unit="s" min="1">
 				<label>Refresh Interval</label>
@@ -430,6 +474,20 @@
 	</channel-group-type>
 
 	<!--
+		Local API group (ADR-016): pairing state of the gateway's own Local API, which is only used
+		when the "apiSource" parameter is LOCAL or AUTO. The status channel reports what the binding
+		knows about that connection; the pairing channel starts a token request and expects the
+		WLAN and Wireless buttons on the gateway to be pressed while it runs.
+	-->
+	<channel-group-type id="local-api-group">
+		<label>Local API</label>
+		<channels>
+			<channel id="pairing" typeId="local-api-pairing"/>
+			<channel id="status" typeId="local-api-status"/>
+		</channels>
+	</channel-group-type>
+
+	<!--
 		Documents the channel shape of each dynamic heating-circuit-{circuitId} instance
 		HeatpumpHandler builds at runtime (heating-circuit-hc1, heating-circuit-hc2, ...) - group
 		names are keyed by the circuit's own id, not a list position, see the heatpump thing-type
@@ -668,6 +726,25 @@
 		<label>Active Notifications</label>
 		<description>Number of currently active notifications/faults reported by the gateway.</description>
 		<state readOnly="true" pattern="%d"/>
+	</channel-type>
+
+	<channel-type id="local-api-pairing">
+		<item-type>Switch</item-type>
+		<label>Local API Pairing</label>
+		<description>
+			Switching this ON starts pairing with the gateway's Local API: press the WLAN and Wireless
+			buttons on the
+			gateway within the next five minutes. The binding then asks the gateway for an
+			access token and stores it. Switching
+			it OFF cancels a running pairing attempt.
+		</description>
+	</channel-type>
+
+	<channel-type id="local-api-status">
+		<item-type>String</item-type>
+		<label>Local API Status</label>
+		<description>Whether the Local API is paired and which source the gateway's values are currently read from.</description>
+		<state readOnly="true"/>
 	</channel-type>
 
 	<channel-type id="dhw-charge">

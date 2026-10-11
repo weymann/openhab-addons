@@ -22,6 +22,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
 import org.eclipse.jetty.client.HttpClient;
+import org.eclipse.jetty.client.WWWAuthenticationProtocolHandler;
+import org.eclipse.jetty.util.ssl.SslContextFactory;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTApiClient;
 import org.openhab.binding.boschthermotechnology.internal.api.SingleKeyIdAuthClient;
 import org.openhab.binding.boschthermotechnology.internal.discovery.ChildThingDiscoveryService;
@@ -52,7 +54,10 @@ import org.openhab.core.thing.binding.ThingHandlerFactory;
 import org.osgi.framework.ServiceRegistration;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
+import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Reference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.google.gson.Gson;
 
@@ -89,6 +94,19 @@ public class BoschThermotechnologyHandlerFactory extends BaseThingHandlerFactory
     private final HttpClientFactory httpClientFactory;
     private final StorageService storageService;
 
+    private final Logger logger = LoggerFactory.getLogger(BoschThermotechnologyHandlerFactory.class);
+
+    /**
+     * Client for the gateway's Local API, which cannot be used with the shared client: the gateway
+     * presents a certificate carrying a device identifier instead of its hostname or IP address, so
+     * hostname verification cannot succeed even with a trusted certificate. The vendor documentation
+     * therefore instructs clients to skip certificate verification, and this client trusts every
+     * certificate for that one purpose - it is used for gateway traffic only, the cloud keeps using
+     * the verifying shared client. The connection stays encrypted; see ADR-016 for the trade-off and
+     * for the planned certificate pinning.
+     */
+    private final HttpClient localApiHttpClient;
+
     /**
      * Shared by both discovery-service kinds ({@code GatewayDiscoveryService} per account bridge,
      * {@code ChildThingDiscoveryService} per gateway bridge) - safe because a {@link ThingUID}
@@ -101,6 +119,25 @@ public class BoschThermotechnologyHandlerFactory extends BaseThingHandlerFactory
             @Reference StorageService storageService) {
         this.httpClientFactory = httpClientFactory;
         this.storageService = storageService;
+
+        SslContextFactory.Client acceptAllCertificates = new SslContextFactory.Client(true);
+        this.localApiHttpClient = httpClientFactory.createHttpClient("boschthermotechnology-local-api",
+                acceptAllCertificates);
+        // Same workaround as the DIRIGERA binding: Jetty's authentication protocol handler would react
+        // to a 401 by attempting an authentication exchange instead of surfacing the status, which this
+        // binding needs to classify itself (ADR-009).
+        localApiHttpClient.getProtocolHandlers().remove(WWWAuthenticationProtocolHandler.NAME);
+    }
+
+    @Deactivate
+    public void deactivate() {
+        try {
+            localApiHttpClient.stop();
+        } catch (Exception e) {
+            // Catching is unavoidable because of HttpClient.stop()'s signature; a failure to stop the
+            // client during shutdown must not prevent the bundle from deactivating.
+            logger.warn("Could not stop the Local API HTTP client: {}", e.getMessage());
+        }
     }
 
     @Override
@@ -130,7 +167,10 @@ public class BoschThermotechnologyHandlerFactory extends BaseThingHandlerFactory
         }
 
         if (THING_TYPE_GATEWAY.equals(thingTypeUID) && thing instanceof Bridge bridge) {
-            GatewayHandler gatewayHandler = new GatewayHandler(bridge);
+            // One Storage per gateway instance, keyed by its own UID, so the Local API tokens of
+            // several gateways on the same account stay separate (ADR-016).
+            Storage<String> localTokenStorage = storageService.getStorage(bridge.getUID().getAsString());
+            GatewayHandler gatewayHandler = new GatewayHandler(bridge, localApiHttpClient, localTokenStorage);
             ChildThingDiscoveryService discoveryService = registerChildThingDiscoveryService(gatewayHandler);
             // Mirrors the account bridge's own automatic scan-on-online behavior (ADR-004) one
             // level down - see GatewayHandler.updateStatus(...).

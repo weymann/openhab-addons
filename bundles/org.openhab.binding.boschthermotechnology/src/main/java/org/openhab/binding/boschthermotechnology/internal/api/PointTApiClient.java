@@ -46,6 +46,12 @@ import com.google.gson.reflect.TypeToken;
  * {@code buderus-reverse.md}.
  *
  * <p>
+ * Since ADR-016 this class is the <b>cloud</b> implementation of {@link ResourceApi} - the resource
+ * access seam the whole binding talks to, so that the gateway's own Local API can serve the same
+ * channels. The binding's resource paths are this API's paths (see {@link PathSemantics#CLOUD}), so
+ * its URL shaping lives there and this class owns only HTTP, parsing and error classification.
+ *
+ * <p>
  * The access token is passed in per call rather than held as state here, because token
  * lifecycle (refresh, persistence) is owned by {@code AccountBridgeHandler} via openHAB core's
  * {@code OAuthClientService} - this class has a single responsibility: turn resource paths into
@@ -54,7 +60,7 @@ import com.google.gson.reflect.TypeToken;
  * @author Bernd Weymann - Initial contribution
  */
 @NonNullByDefault
-public class PointTApiClient {
+public class PointTApiClient implements ResourceApi {
 
     private static final int REQUEST_TIMEOUT_SECONDS = 10;
 
@@ -73,6 +79,7 @@ public class PointTApiClient {
      * @throws PointTAuthException if the token is rejected (HTTP 401) - see ADR-009
      * @throws PointTApiException on any other communication or parsing failure
      */
+    @Override
     public List<GatewayDto> listGateways(String accessToken) throws PointTApiException {
         String body = get(accessToken, POINTT_API_BASE_URL + "/gateways/");
         try {
@@ -90,6 +97,7 @@ public class PointTApiClient {
      * @throws PointTAuthException if the token is rejected (HTTP 401) - see ADR-009
      * @throws PointTApiException on any other communication or parsing failure
      */
+    @Override
     public ResourceDto getResource(String accessToken, String gatewayId, String path) throws PointTApiException {
         String body = get(accessToken, resourceUrl(gatewayId, path));
         try {
@@ -120,6 +128,7 @@ public class PointTApiClient {
      * @throws PointTApiException on any other communication or parsing failure - callers must not
      *             treat this as "resource absent", only a genuine 404 means that
      */
+    @Override
     public Optional<ResourceDto> tryGetResource(String accessToken, String gatewayId, String path)
             throws PointTApiException {
         try {
@@ -146,6 +155,7 @@ public class PointTApiClient {
      * @throws PointTAuthException if the token is rejected (HTTP 401) - see ADR-009
      * @throws PointTApiException on any other communication or parsing failure
      */
+    @Override
     public List<String> listResourceIds(String accessToken, String gatewayId, String listPath)
             throws PointTApiException {
         String url = resourceUrl(gatewayId, listPath);
@@ -201,6 +211,7 @@ public class PointTApiClient {
      * @throws PointTApiException on any other communication or parsing failure, including when both
      *             payload variants are rejected
      */
+    @Override
     public void putResource(String accessToken, String gatewayId, String path, JsonElement value)
             throws PointTApiException {
         String url = resourceUrl(gatewayId, path);
@@ -224,8 +235,7 @@ public class PointTApiClient {
     }
 
     private String resourceUrl(String gatewayId, String path) {
-        String normalizedPath = path.startsWith("/") ? path.substring(1) : path;
-        return POINTT_API_BASE_URL + "/gateways/" + gatewayId + "/resource/" + normalizedPath;
+        return PathSemantics.CLOUD.resourceUrl(POINTT_API_BASE_URL, gatewayId, path);
     }
 
     private String get(String accessToken, String url) throws PointTApiException {

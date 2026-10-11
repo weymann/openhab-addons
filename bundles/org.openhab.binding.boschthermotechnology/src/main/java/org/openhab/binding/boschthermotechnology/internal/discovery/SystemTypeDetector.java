@@ -18,8 +18,8 @@ import static org.openhab.binding.boschthermotechnology.internal.BoschThermotech
 import java.util.Optional;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
-import org.openhab.binding.boschthermotechnology.internal.api.PointTApiClient;
 import org.openhab.binding.boschthermotechnology.internal.api.PointTApiException;
+import org.openhab.binding.boschthermotechnology.internal.api.ResourceApi;
 import org.openhab.binding.boschthermotechnology.internal.dto.ResourceDto;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,8 +58,7 @@ public class SystemTypeDetector {
      *         if it could not be determined from either probe
      * @throws PointTApiException on any communication/parsing failure other than HTTP 404
      */
-    public SystemType detect(PointTApiClient apiClient, String accessToken, String gatewayId)
-            throws PointTApiException {
+    public SystemType detect(ResourceApi apiClient, String accessToken, String gatewayId) throws PointTApiException {
         Optional<ResourceDto> systemTypeResource = apiClient.tryGetResource(accessToken, gatewayId, SYSTEM_TYPE);
         if (systemTypeResource.isPresent()) {
             SystemType detected = fromApplianceSystemType(valueOf(systemTypeResource.get()));

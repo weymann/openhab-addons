@@ -29,6 +29,7 @@ import static org.openhab.binding.boschthermotechnology.internal.BoschThermotech
 import java.util.Map;
 import java.util.Optional;
 
+import org.eclipse.jetty.client.HttpClient;
 import org.eclipse.jetty.http.HttpStatus;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,6 +40,7 @@ import org.openhab.binding.boschthermotechnology.internal.dto.ResourceDto;
 import org.openhab.binding.boschthermotechnology.internal.mock.CallbackMock;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.library.types.OnOffType;
+import org.openhab.core.storage.Storage;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.ChannelUID;
 import org.openhab.core.thing.ThingStatus;
@@ -81,7 +83,10 @@ class GatewayHandlerTest {
                 .withConfiguration(new Configuration(Map.of(CONFIG_GATEWAY_ID, "gw1"))).build();
 
         callback.setBridge(accountBridge);
-        GatewayHandler gatewayHandler = new GatewayHandler(gatewayBridge);
+        // The Local API client and its token storage are unused in these tests: the configuration
+        // leaves apiSource at its CLOUD default, so the source decision never reaches the Local API
+        // (ADR-016). Both are therefore plain mocks.
+        GatewayHandler gatewayHandler = new GatewayHandler(gatewayBridge, mock(HttpClient.class), mock(Storage.class));
         gatewayHandler.setCallback(callback);
         return gatewayHandler;
     }
