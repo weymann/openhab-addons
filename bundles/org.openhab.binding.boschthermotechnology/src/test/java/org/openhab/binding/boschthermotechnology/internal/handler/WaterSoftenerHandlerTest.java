@@ -13,6 +13,7 @@
 package org.openhab.binding.boschthermotechnology.internal.handler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.CONFIG_GATEWAY_ID;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_WATER_SOFTENER;
 
@@ -29,8 +30,8 @@ import org.openhab.core.thing.binding.builder.ThingBuilder;
 
 /**
  * {@link WaterSoftenerHandler} is an intentional placeholder (ADR-006) - it never polls, so its
- * only two meaningful states are covered here: a configured thing going {@code OFFLINE}/
- * {@code CONFIGURATION_PENDING} (the "not implemented yet" placeholder state, standing in for the
+ * only two meaningful states are covered here: a configured thing going {@code OFFLINE} with an
+ * explanatory description (the "not implemented yet" placeholder state, standing in for the
  * usual happy path since there is no ONLINE state to reach), and a misconfigured thing going
  * {@code OFFLINE}/{@code CONFIGURATION_ERROR}.
  *
@@ -53,7 +54,7 @@ class WaterSoftenerHandlerTest {
     }
 
     @Test
-    void whenGatewayIdIsSetThenThingGoesOfflineWithConfigurationPending() {
+    void whenGatewayIdIsSetThenThingGoesOfflineWithPlaceholderDescription() {
         // Arrange
         handler = createHandler(Map.of(CONFIG_GATEWAY_ID, "gw1"));
 
@@ -62,7 +63,8 @@ class WaterSoftenerHandlerTest {
 
         // Assert
         callback.waitForStatus(ThingStatus.OFFLINE);
-        assertEquals(ThingStatusDetail.CONFIGURATION_PENDING, callback.getStatus().getStatusDetail());
+        assertEquals(ThingStatusDetail.NONE, callback.getStatus().getStatusDetail());
+        assertNotNull(callback.getStatus().getDescription());
     }
 
     @Test

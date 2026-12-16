@@ -35,9 +35,7 @@ import static org.openhab.binding.boschthermotechnology.internal.BoschThermotech
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_POOL;
 import static org.openhab.binding.boschthermotechnology.internal.BoschThermotechnologyBindingConstants.THING_TYPE_PV;
 
-import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -49,9 +47,7 @@ import org.openhab.binding.boschthermotechnology.internal.api.PointTApiException
 import org.openhab.binding.boschthermotechnology.internal.dto.ResourceDto;
 import org.openhab.binding.boschthermotechnology.internal.handler.GatewayHandler;
 import org.openhab.core.config.core.Configuration;
-import org.openhab.core.config.discovery.DiscoveryListener;
 import org.openhab.core.config.discovery.DiscoveryResult;
-import org.openhab.core.config.discovery.DiscoveryService;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.ThingTypeUID;
 import org.openhab.core.thing.ThingUID;
@@ -94,24 +90,14 @@ class ChildThingDiscoveryServiceTest {
         when(apiClient.tryGetResource(any(), any(), any())).thenReturn(Optional.empty());
 
         discoveredTypes.clear();
-        service = new ChildThingDiscoveryService(gatewayHandler);
-        service.addDiscoveryListener(new DiscoveryListener() {
+        // The core hands discovery results to listeners asynchronously, so the results are
+        // captured where the service reports them to keep the assertions deterministic.
+        service = new ChildThingDiscoveryService(gatewayHandler) {
             @Override
-            public void thingDiscovered(DiscoveryService source, DiscoveryResult result) {
+            protected void thingDiscovered(DiscoveryResult result) {
                 discoveredTypes.add(result.getThingTypeUID());
             }
-
-            @Override
-            public void thingRemoved(DiscoveryService source, ThingUID thingUID) {
-                // not used by these tests
-            }
-
-            @Override
-            public Collection<ThingUID> removeOlderResults(DiscoveryService source, Instant timestamp,
-                    Collection<ThingTypeUID> thingTypeUIDs, ThingUID bridgeUID) {
-                return List.of();
-            }
-        });
+        };
     }
 
     private void givenHasHeatpump() throws Exception {

@@ -29,9 +29,9 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
-import org.eclipse.jetty.client.api.ContentResponse;
-import org.eclipse.jetty.client.api.Request;
+import org.eclipse.jetty.client.Request;
 import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpStatus;
 import org.junit.jupiter.api.BeforeEach;
@@ -69,9 +69,9 @@ class PointTApiClientTest {
 
         when(httpClient.newRequest(anyString())).thenReturn(request);
         when(request.method(any(HttpMethod.class))).thenReturn(request);
-        when(request.header(any(org.eclipse.jetty.http.HttpHeader.class), anyString())).thenReturn(request);
+        when(request.headers(any())).thenReturn(request);
         when(request.timeout(anyLong(), any(TimeUnit.class))).thenReturn(request);
-        when(request.content(any())).thenReturn(request);
+        when(request.body(any())).thenReturn(request);
         when(request.getURI()).thenReturn(URI.create("https://pointt-api.example/test"));
         when(request.getMethod()).thenReturn("GET");
     }

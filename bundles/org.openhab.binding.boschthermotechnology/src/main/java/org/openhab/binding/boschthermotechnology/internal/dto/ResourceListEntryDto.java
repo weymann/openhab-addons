@@ -23,9 +23,9 @@ import org.eclipse.jdt.annotation.Nullable;
  *
  * <pre>{@code
  * {
- *   "id": "/heatingCircuits",
- *   "type": "refEnum",
- *   "references": [ { "id": "/heatingCircuits/hc1", "uri": "http://k40/heatingCircuits/hc1" } ]
+ * "id": "/heatingCircuits",
+ * "type": "refEnum",
+ * "references": [ { "id": "/heatingCircuits/hc1", "uri": "http://k40/heatingCircuits/hc1" } ]
  * }
  * }</pre>
  *

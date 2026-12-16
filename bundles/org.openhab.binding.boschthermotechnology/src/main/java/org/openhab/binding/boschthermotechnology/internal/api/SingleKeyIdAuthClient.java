@@ -27,9 +27,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
+import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
-import org.eclipse.jetty.client.api.ContentResponse;
-import org.eclipse.jetty.client.util.StringContentProvider;
+import org.eclipse.jetty.client.StringRequestContent;
 import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpStatus;
 import org.openhab.binding.boschthermotechnology.internal.dto.TokenResponseDto;
@@ -160,8 +160,8 @@ public class SingleKeyIdAuthClient {
         logger.trace("--> POST {} grant_type={}", TOKEN_URL, form.get("grant_type"));
         ContentResponse response;
         try {
-            response = httpClient.newRequest(TOKEN_URL).method(HttpMethod.POST).content(
-                    new StringContentProvider("application/x-www-form-urlencoded", body, StandardCharsets.UTF_8))
+            response = httpClient.newRequest(TOKEN_URL).method(HttpMethod.POST)
+                    .body(new StringRequestContent("application/x-www-form-urlencoded", body, StandardCharsets.UTF_8))
                     .timeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS).send();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

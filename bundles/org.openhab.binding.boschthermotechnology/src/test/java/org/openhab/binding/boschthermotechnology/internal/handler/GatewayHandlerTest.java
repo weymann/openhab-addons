@@ -263,7 +263,7 @@ class GatewayHandlerTest {
         });
 
         // Act - first transition into ONLINE must trigger exactly one scan.
-        handler.updateStatus(ThingStatus.ONLINE, org.openhab.core.thing.ThingStatusDetail.NONE, null);
+        handler.updateStatus(ThingStatus.ONLINE, null);
         if (!firstScan.await(5, java.util.concurrent.TimeUnit.SECONDS)) {
             fail("Child discovery scan was not triggered on the ONLINE transition");
         }
@@ -272,7 +272,7 @@ class GatewayHandlerTest {
         // Act - a second updateStatus(ONLINE, ...) call while already ONLINE (mirrors what a
         // successful poll cycle does on every iteration) must NOT re-trigger discovery - this is
         // the exact regression covered by the self-caught bug documented on the class Javadoc.
-        handler.updateStatus(ThingStatus.ONLINE, org.openhab.core.thing.ThingStatusDetail.NONE, null);
+        handler.updateStatus(ThingStatus.ONLINE, null);
         awaitBriefly();
 
         // Assert

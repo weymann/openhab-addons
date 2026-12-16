@@ -20,10 +20,10 @@ import java.util.concurrent.TimeUnit;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
-import org.eclipse.jetty.client.api.ContentResponse;
-import org.eclipse.jetty.client.api.Request;
-import org.eclipse.jetty.client.util.StringContentProvider;
+import org.eclipse.jetty.client.Request;
+import org.eclipse.jetty.client.StringRequestContent;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpStatus;
@@ -241,7 +241,7 @@ public class PointTApiClient implements ResourceApi {
     private String get(String accessToken, String url) throws PointTApiException {
         logger.trace("--> GET {}", url);
         Request request = httpClient.newRequest(url).method(HttpMethod.GET)
-                .header(HttpHeader.AUTHORIZATION, "Bearer " + accessToken)
+                .headers(headers -> headers.put(HttpHeader.AUTHORIZATION, "Bearer " + accessToken))
                 .timeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         return send(request);
     }
@@ -249,9 +249,8 @@ public class PointTApiClient implements ResourceApi {
     private void put(String accessToken, String url, String jsonBody) throws PointTApiException {
         logger.trace("--> PUT {} body={}", url, jsonBody);
         Request request = httpClient.newRequest(url).method(HttpMethod.PUT)
-                .header(HttpHeader.AUTHORIZATION, "Bearer " + accessToken)
-                .content(new StringContentProvider("application/json", jsonBody,
-                        java.nio.charset.StandardCharsets.UTF_8))
+                .headers(headers -> headers.put(HttpHeader.AUTHORIZATION, "Bearer " + accessToken))
+                .body(new StringRequestContent("application/json", jsonBody, java.nio.charset.StandardCharsets.UTF_8))
                 .timeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         send(request);
     }

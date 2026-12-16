@@ -151,7 +151,7 @@ public class AccountBridgeHandler extends BaseBridgeHandler implements PointTAcc
                 completeAuthorization(url);
             } catch (PointTApiException e) {
                 logger.warn("Could not complete SingleKey ID authorization from pasted URL: {}", e.getMessage());
-                updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, e.getMessage());
+                updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, e.getMessage());
             }
         }
 
@@ -211,14 +211,14 @@ public class AccountBridgeHandler extends BaseBridgeHandler implements PointTAcc
             setAuthUrlConfig(authorizationUrl);
             logger.debug("Bosch Thermotechnology account '{}' is not authorized yet, see the '{}' config parameter",
                     thing.getUID(), CONFIG_AUTH_URL);
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR,
                     "Not yet authorized - run the helper script get-auth-code-* from the binding's docs folder with "
                             + "the URL from the '" + CONFIG_AUTH_URL + "' configuration parameter (or open it in "
                             + "a browser), log in, then paste the printed code (or the resulting redirect URL) into "
                             + "the '" + CONFIG_PASTE_REDIRECT_URL + "' configuration parameter.");
         } catch (PointTApiException e) {
             logger.warn("Could not prepare SingleKey ID authorization: {}", e.getMessage());
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
         }
     }
 
@@ -288,11 +288,11 @@ public class AccountBridgeHandler extends BaseBridgeHandler implements PointTAcc
             scheduleProactiveRefresh();
         } catch (PointTAuthException e) {
             logger.warn("Stored refresh token was rejected, a new login is required: {}", e.getMessage());
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR,
                     "Refresh token is no longer valid - remove and re-add the bridge to log in again");
         } catch (PointTApiException e) {
             logger.debug("Could not refresh access token during initialization: {}", e.getMessage());
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
         }
     }
 
@@ -337,7 +337,7 @@ public class AccountBridgeHandler extends BaseBridgeHandler implements PointTAcc
             scheduleProactiveRefresh();
         } catch (PointTAuthException e) {
             logger.warn("Proactive token refresh failed, a new login is required: {}", e.getMessage());
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR,
                     "Refresh token is no longer valid - remove and re-add the bridge to log in again");
         } catch (PointTApiException e) {
             logger.debug("Proactive token refresh failed, will retry on next API call: {}", e.getMessage());

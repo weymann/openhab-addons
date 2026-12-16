@@ -68,6 +68,7 @@ import org.openhab.binding.boschthermotechnology.internal.handler.support.Option
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ResourcePollingSupport;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ResourceValue;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.StateMappers;
+import org.openhab.binding.boschthermotechnology.internal.handler.support.ThingStatusUpdater;
 import org.openhab.core.library.unit.Units;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.Channel;
@@ -159,7 +160,7 @@ public class HeatpumpHandler extends BaseThingHandler {
     public void initialize() {
         SubThingConfiguration config = getConfigAs(SubThingConfiguration.class);
         if (config.gatewayId.isBlank()) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, "gatewayId must not be empty");
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "gatewayId must not be empty");
             return;
         }
 
@@ -193,7 +194,7 @@ public class HeatpumpHandler extends BaseThingHandler {
 
         GatewayHandler gatewayHandler = getGatewayHandler();
         if (gatewayHandler == null) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.BRIDGE_UNINITIALIZED);
+            updateStatus(ThingStatusDetail.BRIDGE_OFFLINE);
             return;
         }
 
@@ -205,11 +206,11 @@ public class HeatpumpHandler extends BaseThingHandler {
         } catch (PointTAuthException e) {
             gatewayHandler.invalidateAccessToken();
             logger.debug("Access token rejected while discovering circuits: {}", e.getMessage());
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
             return;
         } catch (PointTApiException e) {
             logger.debug("Could not obtain access token or API client, will retry: {}", e.getMessage());
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, e.getMessage());
             return;
         }
 
@@ -260,7 +261,7 @@ public class HeatpumpHandler extends BaseThingHandler {
                 config.gatewayId, heatingCircuitIds, dhwCircuitIds, discoveryFailed);
 
         if (discoveryFailed) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR, lastFailureMessage);
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR, lastFailureMessage);
             return;
         }
 
@@ -269,7 +270,7 @@ public class HeatpumpHandler extends BaseThingHandler {
         // channel list here would silently unlink every Item the user already has on a working
         // thing if a transient API hiccup returned no circuits on a later re-initialize().
         if (heatingCircuitIds.isEmpty() && dhwCircuitIds.isEmpty()) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.COMMUNICATION_ERROR,
+            updateStatus(ThingStatusDetail.COMMUNICATION_ERROR,
                     "No heating or DHW circuits were reported for gateway " + config.gatewayId);
             return;
         }
@@ -296,8 +297,9 @@ public class HeatpumpHandler extends BaseThingHandler {
                 channels.size(), bindings.size(), bindings.stream().map(ChannelResourceBinding::resourcePath).toList());
         updateThing(editThing().withChannels(channels).build());
 
-        ResourcePollingSupport support = new ResourcePollingSupport(this::updateState, this::updateStatus,
-                gatewayHandler, config.gatewayId, bindings);
+        ResourcePollingSupport support = new ResourcePollingSupport(this::updateState,
+                ThingStatusUpdater.of(this::updateStatus, this::updateStatus), gatewayHandler, config.gatewayId,
+                bindings);
         pollingSupport = support;
         support.start(scheduler, config.refreshInterval);
 
@@ -498,7 +500,7 @@ public class HeatpumpHandler extends BaseThingHandler {
     public void handleCommand(ChannelUID channelUID, Command command) {
         ResourcePollingSupport support = pollingSupport;
         if (support == null) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.HANDLER_INITIALIZING_ERROR);
+            updateStatus(ThingStatus.OFFLINE);
             return;
         }
         if (command instanceof RefreshType) {

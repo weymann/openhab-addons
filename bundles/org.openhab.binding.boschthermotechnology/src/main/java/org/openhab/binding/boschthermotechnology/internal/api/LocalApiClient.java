@@ -24,10 +24,10 @@ import java.util.concurrent.TimeoutException;
 
 import org.eclipse.jdt.annotation.NonNullByDefault;
 import org.eclipse.jdt.annotation.Nullable;
+import org.eclipse.jetty.client.ContentResponse;
 import org.eclipse.jetty.client.HttpClient;
-import org.eclipse.jetty.client.api.ContentResponse;
-import org.eclipse.jetty.client.api.Request;
-import org.eclipse.jetty.client.util.StringContentProvider;
+import org.eclipse.jetty.client.Request;
+import org.eclipse.jetty.client.StringRequestContent;
 import org.eclipse.jetty.http.HttpHeader;
 import org.eclipse.jetty.http.HttpMethod;
 import org.eclipse.jetty.http.HttpStatus;
@@ -155,8 +155,8 @@ public class LocalApiClient implements ResourceApi {
         logger.trace("--> POST {} grant_type=password client_name={}", url, clientName);
         ContentResponse response;
         try {
-            response = httpClient.newRequest(url).method(HttpMethod.POST).content(
-                    new StringContentProvider("application/x-www-form-urlencoded", form, StandardCharsets.UTF_8))
+            response = httpClient.newRequest(url).method(HttpMethod.POST)
+                    .body(new StringRequestContent("application/x-www-form-urlencoded", form, StandardCharsets.UTF_8))
                     .timeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS).send();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -284,7 +284,7 @@ public class LocalApiClient implements ResourceApi {
     private String get(String accessToken, String url) throws PointTApiException {
         logger.trace("--> GET {}", url);
         Request request = httpClient.newRequest(url).method(HttpMethod.GET)
-                .header(HttpHeader.AUTHORIZATION, "Bearer " + accessToken)
+                .headers(headers -> headers.put(HttpHeader.AUTHORIZATION, "Bearer " + accessToken))
                 .timeout(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         return send(request);
     }

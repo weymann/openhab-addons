@@ -28,6 +28,7 @@ import org.openhab.binding.boschthermotechnology.internal.handler.support.Channe
 import org.openhab.binding.boschthermotechnology.internal.handler.support.CommandWriters;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ResourcePollingSupport;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.StateMappers;
+import org.openhab.binding.boschthermotechnology.internal.handler.support.ThingStatusUpdater;
 import org.openhab.core.thing.Bridge;
 import org.openhab.core.thing.ChannelUID;
 import org.openhab.core.thing.Thing;
@@ -63,14 +64,13 @@ public class ZoneThermostatHandler extends BaseThingHandler {
     public void initialize() {
         ZoneThermostatConfiguration config = getConfigAs(ZoneThermostatConfiguration.class);
         if (config.gatewayId.isBlank() || config.zoneId.isBlank()) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
-                    "gatewayId and zoneId must not be empty");
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "gatewayId and zoneId must not be empty");
             return;
         }
 
         GatewayHandler gatewayHandler = getGatewayHandler();
         if (gatewayHandler == null) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.BRIDGE_UNINITIALIZED);
+            updateStatus(ThingStatusDetail.BRIDGE_OFFLINE);
             return;
         }
 
@@ -85,8 +85,9 @@ public class ZoneThermostatHandler extends BaseThingHandler {
                 ChannelResourceBinding.readWrite(CHANNEL_ZONE_CHILD_LOCK,
                         ZONE_CHILD_LOCK_TEMPLATE.formatted(config.zoneId), StateMappers::onOff, CommandWriters::onOff));
 
-        ResourcePollingSupport support = new ResourcePollingSupport(this::updateState, this::updateStatus,
-                gatewayHandler, config.gatewayId, bindings);
+        ResourcePollingSupport support = new ResourcePollingSupport(this::updateState,
+                ThingStatusUpdater.of(this::updateStatus, this::updateStatus), gatewayHandler, config.gatewayId,
+                bindings);
         pollingSupport = support;
         support.start(scheduler, config.refreshInterval);
     }
@@ -104,7 +105,7 @@ public class ZoneThermostatHandler extends BaseThingHandler {
     public void handleCommand(ChannelUID channelUID, Command command) {
         ResourcePollingSupport support = pollingSupport;
         if (support == null) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.HANDLER_INITIALIZING_ERROR);
+            updateStatus(ThingStatus.OFFLINE);
             return;
         }
         if (command instanceof RefreshType) {

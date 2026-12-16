@@ -56,6 +56,7 @@ import org.openhab.binding.boschthermotechnology.internal.handler.support.Comman
 import org.openhab.binding.boschthermotechnology.internal.handler.support.OptionMapping;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.ResourcePollingSupport;
 import org.openhab.binding.boschthermotechnology.internal.handler.support.StateMappers;
+import org.openhab.binding.boschthermotechnology.internal.handler.support.ThingStatusUpdater;
 import org.openhab.core.library.types.OnOffType;
 import org.openhab.core.library.types.StringType;
 import org.openhab.core.storage.Storage;
@@ -168,12 +169,11 @@ public class GatewayHandler extends BaseBridgeHandler implements PointTAccessPro
         // because the Local API serves exactly one gateway - so it is only mandatory when the cloud is
         // actually used for reads.
         if (currentConfig.gatewayId.isBlank() && requestedSource != ApiSource.LOCAL) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, "gatewayId must not be empty");
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "gatewayId must not be empty");
             return;
         }
         if (localRequested && currentConfig.gatewayAddress.isBlank()) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
-                    "@text/gateway.status.local-api-not-configured");
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/gateway.status.local-api-not-configured");
             return;
         }
 
@@ -182,15 +182,15 @@ public class GatewayHandler extends BaseBridgeHandler implements PointTAccessPro
         if (localRequested && provider.isLocalRequestedButUnpaired()) {
             // No token stored yet: tell the user to pair instead of silently reading from the cloud,
             // since the pairing runs through this Thing's own "pairing" channel.
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
-                    "@text/gateway.status.local-api-not-paired");
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/gateway.status.local-api-not-paired");
             return;
         }
 
         updateStatus(ThingStatus.UNKNOWN);
 
-        ResourcePollingSupport support = new ResourcePollingSupport(this::updateState, this::updateStatus, this,
-                currentConfig.gatewayId, systemChannelBindings());
+        ResourcePollingSupport support = new ResourcePollingSupport(this::updateState,
+                ThingStatusUpdater.of(this::updateStatus, this::updateStatus), this, currentConfig.gatewayId,
+                systemChannelBindings());
         pollingSupport = support;
         support.start(scheduler, currentConfig.refreshInterval);
 
@@ -315,7 +315,7 @@ public class GatewayHandler extends BaseBridgeHandler implements PointTAccessPro
         }
         ResourcePollingSupport support = pollingSupport;
         if (support == null) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.HANDLER_INITIALIZING_ERROR);
+            updateStatus(ThingStatus.OFFLINE);
             return;
         }
         if (command instanceof RefreshType) {
@@ -343,20 +343,17 @@ public class GatewayHandler extends BaseBridgeHandler implements PointTAccessPro
             return;
         }
         if (currentConfig.gatewayAddress.isBlank()) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
-                    "@text/gateway.status.local-api-not-configured");
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/gateway.status.local-api-not-configured");
             return;
         }
         if (currentConfig.gatewayLogin.isBlank() || currentConfig.gatewayPassword.isBlank()) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
-                    "@text/gateway.status.local-api-credentials-missing");
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/gateway.status.local-api-credentials-missing");
             return;
         }
 
         cancelPairing();
         updateState(CHANNEL_LOCAL_API_PAIRING, OnOffType.ON);
-        updateStatus(ThingStatus.ONLINE, ThingStatusDetail.NOT_YET_READY,
-                "@text/gateway.status.local-api-pairing-button");
+        updateStatus(ThingStatusDetail.CONFIGURATION_PENDING, "@text/gateway.status.local-api-pairing-button");
 
         LocalApiClient client = new LocalApiClient(localApiHttpClient, new Gson(), currentConfig.gatewayAddress);
         long deadline = System.currentTimeMillis() + PAIRING_WINDOW_SECONDS * 1000L;
@@ -398,8 +395,7 @@ public class GatewayHandler extends BaseBridgeHandler implements PointTAccessPro
         }
 
         cancelPairing();
-        updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR,
-                "@text/gateway.status.local-api-pairing-retry");
+        updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "@text/gateway.status.local-api-pairing-retry");
     }
 
     /** Cancels a running pairing attempt and resets the channel that started it. */
@@ -417,13 +413,33 @@ public class GatewayHandler extends BaseBridgeHandler implements PointTAccessPro
      * mirroring {@code AccountBridgeHandler}'s automatic scan-on-online behavior (ADR-004) one
      * level down, so heat pump/PV/pool/... things appear without a manual Inbox step. Only fires
      * on the actual transition (not every already-ONLINE poll cycle), by comparing against the
-     * status before this call.
+     * status before this call. The single-argument variants of {@code updateStatus} are covered too:
+     * {@code updateStatus(ThingStatusDetail)} delegates to the detail variant below, and
+     * {@code updateStatus(ThingStatus)} is overridden as well.
      */
     @Override
-    protected void updateStatus(ThingStatus status, ThingStatusDetail statusDetail, @Nullable String description) {
+    protected void updateStatus(ThingStatus status) {
         boolean wasOnline = thing.getStatus() == ThingStatus.ONLINE;
-        super.updateStatus(status, statusDetail, description);
-        if (status == ThingStatus.ONLINE && !wasOnline) {
+        super.updateStatus(status);
+        scanChildrenIfJustOnline(wasOnline);
+    }
+
+    @Override
+    protected void updateStatus(ThingStatus status, @Nullable String description) {
+        boolean wasOnline = thing.getStatus() == ThingStatus.ONLINE;
+        super.updateStatus(status, description);
+        scanChildrenIfJustOnline(wasOnline);
+    }
+
+    @Override
+    protected void updateStatus(ThingStatusDetail statusDetail, @Nullable String description) {
+        boolean wasOnline = thing.getStatus() == ThingStatus.ONLINE;
+        super.updateStatus(statusDetail, description);
+        scanChildrenIfJustOnline(wasOnline);
+    }
+
+    private void scanChildrenIfJustOnline(boolean wasOnline) {
+        if (thing.getStatus() == ThingStatus.ONLINE && !wasOnline) {
             triggerChildDiscoveryScan();
         }
     }

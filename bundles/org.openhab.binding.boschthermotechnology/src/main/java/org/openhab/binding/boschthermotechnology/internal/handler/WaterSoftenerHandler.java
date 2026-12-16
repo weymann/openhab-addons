@@ -31,7 +31,7 @@ import org.openhab.core.types.Command;
  * <p>
  * This thing-type exists (and can be manually added under a {@code gateway} bridge) so the
  * information architecture from ADR-005 is complete, but it has no channels and this handler goes
- * {@link ThingStatus#OFFLINE} with {@link ThingStatusDetail#CONFIGURATION_PENDING} rather than
+ * {@link ThingStatus#OFFLINE} with an explanatory description rather than
  * polling anything, until a live gateway confirms the resource path and {@code thing-types.xml}
  * plus this handler are filled in the same way every other child handler already is.
  *
@@ -48,10 +48,10 @@ public class WaterSoftenerHandler extends BaseThingHandler {
     public void initialize() {
         SubThingConfiguration config = getConfigAs(SubThingConfiguration.class);
         if (config.gatewayId.isBlank()) {
-            updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, "gatewayId must not be empty");
+            updateStatus(ThingStatusDetail.CONFIGURATION_ERROR, "gatewayId must not be empty");
             return;
         }
-        updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_PENDING,
+        updateStatus(ThingStatus.OFFLINE,
                 "Water softener support is not yet implemented - the PointT resource path for this "
                         + "device class is unconfirmed, see ADR-006");
     }
