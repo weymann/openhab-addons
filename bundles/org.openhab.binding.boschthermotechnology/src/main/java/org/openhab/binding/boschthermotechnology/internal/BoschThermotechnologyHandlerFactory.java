@@ -121,8 +121,12 @@ public class BoschThermotechnologyHandlerFactory extends BaseThingHandlerFactory
         this.storageService = storageService;
 
         SslContextFactory.Client acceptAllCertificates = new SslContextFactory.Client(true);
-        this.localApiHttpClient = httpClientFactory.createHttpClient("boschthermotechnology-local-api",
-                acceptAllCertificates);
+        this.localApiHttpClient = httpClientFactory.createHttpClient("bosch-thermo-local", acceptAllCertificates);
+        try {
+            localApiHttpClient.start();
+        } catch (Exception e) {
+            throw new IllegalStateException("Could not start the Local API HTTP client", e);
+        }
         // Same workaround as the DIRIGERA binding: Jetty's authentication protocol handler would react
         // to a 401 by attempting an authentication exchange instead of surfacing the status, which this
         // binding needs to classify itself (ADR-009).
