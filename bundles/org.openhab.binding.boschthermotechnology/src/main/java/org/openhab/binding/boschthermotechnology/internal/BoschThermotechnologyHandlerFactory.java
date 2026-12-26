@@ -91,6 +91,9 @@ public class BoschThermotechnologyHandlerFactory extends BaseThingHandlerFactory
             THING_TYPE_ZONE_THERMOSTAT, THING_TYPE_ENERGY_MONITORING, THING_TYPE_ENERGY_MONITORING_COMPRESSOR,
             THING_TYPE_ENERGY_MONITORING_EHEATER, THING_TYPE_AC_UNIT, THING_TYPE_WATER_SOFTENER);
 
+    /** Consumer name of the Local API client - openHAB core accepts 4 to 20 characters. */
+    private static final String LOCAL_API_CONSUMER_NAME = "bosch-thermo-local";
+
     private final HttpClientFactory httpClientFactory;
     private final StorageService storageService;
 
@@ -121,12 +124,19 @@ public class BoschThermotechnologyHandlerFactory extends BaseThingHandlerFactory
         this.storageService = storageService;
 
         SslContextFactory.Client acceptAllCertificates = new SslContextFactory.Client(true);
-        this.localApiHttpClient = httpClientFactory.createHttpClient("boschthermotechnology-local-api",
-                acceptAllCertificates);
-        // Same workaround as the DIRIGERA binding: Jetty's authentication protocol handler would react
-        // to a 401 by attempting an authentication exchange instead of surfacing the status, which this
-        // binding needs to classify itself (ADR-009).
-        localApiHttpClient.getProtocolHandlers().remove(WWWAuthenticationProtocolHandler.NAME);
+        this.localApiHttpClient = httpClientFactory.createHttpClient(LOCAL_API_CONSUMER_NAME, acceptAllCertificates);
+        try {
+            localApiHttpClient.start();
+            // Same workaround as the DIRIGERA binding: Jetty's authentication protocol handler would react
+            // to a 401 by attempting an authentication exchange instead of surfacing the status, which this
+            // binding needs to classify itself (ADR-009). Jetty registers the handler during start(), so
+            // removing it earlier has no effect.
+            localApiHttpClient.getProtocolHandlers().remove(WWWAuthenticationProtocolHandler.NAME);
+        } catch (Exception e) {
+            // Catching is unavoidable because of HttpClient.start()'s signature; the cloud source must
+            // stay usable without the Local API client.
+            logger.warn("Could not start the Local API HTTP client: {}", e.getMessage());
+        }
     }
 
     @Deactivate

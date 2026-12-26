@@ -76,6 +76,9 @@ shaping, authentication, discovery and TLS.
    traffic, following the pattern already established in the openHAB DIRIGERA binding. The cloud
    keeps using the verifying shared client. The connection remains encrypted; the risk is a
    man-in-the-middle inside the local network, and certificate pinning is the planned mitigation.
+   `HttpClientFactory.createHttpClient` returns a client that is not started, so the handler factory
+   starts and stops it. A failed start is logged and does not prevent activation, because the cloud
+   source works without this client.
 
 1. **Pairing follows the gateway's own flow and the framework's rules.** Credentials come from the
    gateway label (`Login`, and `Pass` with all hyphens removed) as Thing configuration. The binding
